@@ -67,6 +67,20 @@ stages:
         displayName: Setup environment
       - script: ./build.sh
         displayName: Build (local)
+      # When CodeQL builds a database in this job, it sets the LD_PRELOAD
+      # pipeline variable to trace the build, and without this step the tests
+      # would run under its tracer too. The C++ tracer takes cchost for a
+      # compiler (the name contains "cc") and runs it behind a waiting parent,
+      # which the tests' SIGTERM kills (exit -15). Only the build needs
+      # tracing. A step's env: can't override the variable, and clearing it
+      # inside a traced step is too late: the tracer re-injects itself into
+      # that step's child processes.
+      - script: |
+          if [ -n "${LD_PRELOAD:-}" ]; then
+            echo "Stopping CodeQL build tracing (LD_PRELOAD=${LD_PRELOAD})"
+            echo "##vso[task.setvariable variable=LD_PRELOAD]"
+          fi
+        displayName: Stop CodeQL build tracing
       - script: ./run_functional_tests.sh
         displayName: Run Functional Tests
       # cchost's std.out and std.err stay in the pytest workspaces, so copy them
