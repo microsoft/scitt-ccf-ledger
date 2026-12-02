@@ -9,9 +9,25 @@ CCF_VERSION=${CCF_VERSION:-"7.0.28"}
 # as GitHub lists it; set it too whenever CCF_VERSION changes or is overridden.
 CCF_RPM_SHA256=${CCF_RPM_SHA256:-"0b84f9be0ca7a79e1518e7157fd8d8ad63332125bc4ed9302c4c714bdb5be1c7"}
 
-tdnf update -y
+# Runs a command up to 3 times, because package servers fail transiently (for
+# example with HTTP 429 from packages.microsoft.com).
+retry() {
+    local attempt status
+    for attempt in 1 2 3; do
+        if "$@"; then
+            return 0
+        else
+            status=$?
+        fi
+        if [ "${attempt}" -lt 3 ]; then
+            echo "'$*' failed (attempt ${attempt} of 3), retrying in $((attempt * 60)) s" >&2
+            sleep $((attempt * 60))
+        fi
+    done
+    return "${status}"
+}
 
-tdnf install -y \
+retry tdnf install -y \
     git \
     build-essential \
     python3-pip \
@@ -28,7 +44,7 @@ curl -L "https://github.com/microsoft/CCF/releases/download/ccf-${CCF_VERSION}/$
 # sha256sum exits non-zero (aborting via 'set -e') on mismatch.
 echo "${CCF_RPM_SHA256}  ccf.rpm" | sha256sum -c -
 
-tdnf install -y ./ccf.rpm
+retry tdnf install -y ./ccf.rpm
 rm -f ccf.rpm
 
 # If GITHUB_WORKSPACE is set, add it to the git safe directory list
