@@ -71,6 +71,25 @@ else
     fi
 fi
 
+# Runs a command up to 3 times, because the package feed fails transiently (for
+# example with HTTP 429 or a truncated index page). pip retries a 429 only when
+# the response has a Retry-After header, and never retries a bad index page.
+retry() {
+    local attempt status
+    for attempt in 1 2 3; do
+        if "$@"; then
+            return 0
+        else
+            status=$?
+        fi
+        if [ "${attempt}" -lt 3 ]; then
+            echo "'$*' failed (attempt ${attempt} of 3), retrying in $((attempt * 60)) s" >&2
+            sleep $((attempt * 60))
+        fi
+    done
+    return "${status}"
+}
+
 echo "Setting up python virtual environment."
 if [ ! -f "venv/bin/activate" ]; then
     if command -v python &> /dev/null; then
@@ -85,9 +104,9 @@ if [ ! -f "venv/bin/activate" ]; then
 fi
 source venv/bin/activate
 echo "Using pip index URL: ${PIP_INDEX_URL:-default}"
-pip install --disable-pip-version-check -q -e ./pyscitt
-pip install --disable-pip-version-check -q wheel
-pip install --disable-pip-version-check -q -r test/requirements.txt
+retry pip install --disable-pip-version-check -q -e ./pyscitt
+retry pip install --disable-pip-version-check -q wheel
+retry pip install --disable-pip-version-check -q -r test/requirements.txt
 
 # Enable .NET SDK tests if the variable is set
 if [ "$ENABLE_DOTNET_TESTS" = "1" ]; then
