@@ -217,8 +217,9 @@ else
     record failed "CCF reproduce.json" "download failed from ${ccf_base}"
 fi
 
-# Nothing pins the RPM any more, so the strongest statement available is that
-# the bytes on offer still match the checksum GitHub publishes for that asset.
+# The image build doesn't pin the RPM's checksum, so the strongest statement
+# available is that the bytes on offer still match the checksum GitHub publishes
+# for that asset.
 if [ "${VERIFY_CHECKSUMS}" = "1" ]; then
     rpm_file=$(mktemp)
     if curl --silent --show-error --location --max-time 900 --retry 3 \
