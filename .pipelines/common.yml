@@ -48,6 +48,9 @@ stages:
     pool:
       type: linux
       # the steps below will implicitly use "target: linux_build_container"
+    # OneBranch's default is 1440 minutes, so a hung job can keep a run open
+    # for a day
+    timeoutInMinutes: 90
     variables:
       ob_outputDirectory: $(Build.SourcesDirectory)/out
     steps:
@@ -66,6 +69,18 @@ stages:
         displayName: Build (local)
       - script: ./run_functional_tests.sh
         displayName: Run Functional Tests
+      # cchost's std.out and std.err stay in the pytest workspaces, so copy them
+      # into the drop OneBranch publishes when the tests fail. On a timeout this
+      # is best effort: the upload may not finish before the job is stopped.
+      - script: |
+          shopt -s nullglob
+          for log in /tmp/pytest-of-*/pytest-[0-9]*/workspace[0-9]*/std.{out,err}; do
+            dest="$(ob_outputDirectory)/cchost-logs/${log#/tmp/}"
+            mkdir -p "$(dirname "${dest}")"
+            cp "${log}" "${dest}"
+          done
+        displayName: Collect cchost logs
+        condition: not(succeeded())
 
   - job: test_docker
     displayName: Build and test with Docker
@@ -73,6 +88,7 @@ stages:
       type: linux
       isCustom: true
       name: ado-scitt-pool
+    timeoutInMinutes: 90
     variables:
       ob_outputDirectory: $(Build.SourcesDirectory)/out
     steps:
