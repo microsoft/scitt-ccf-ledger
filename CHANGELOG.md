@@ -6,7 +6,17 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Upgrade notes
+- CCF 7.0.29 validates `accepted_endpoints` regular expressions at startup,
+  including with `--check`; invalid patterns now prevent nodes from starting.
+- Deployments using CCF's experimental Fluentd exporter must rename
+  `observability.fluentd[].queue_capacity` to `max_queued_records`; the old key
+  is ignored. Collectors must read envelope fields `pid` and `m_ts` instead of
+  `process_id` and `h_ts`. The log message's nested `h_ts` is unchanged.
+
 ### Changes
+- Update CCF to 7.0.29, including stricter SNP certificate extension checks,
+  startup validation of endpoint filters, and bounded Fluentd export queues.
 - pyscitt 0.17.0 verifies receipts with `ccf.receipt.verify_cose` (CCF 7.0.24
   or later), rejecting malformed inclusion proofs and inconsistent roots.
 - `scitt validate statement.cose --receipt receipt.cose` verifies a raw
