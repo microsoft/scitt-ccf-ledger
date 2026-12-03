@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   `process_id` and `h_ts`. The log message's nested `h_ts` is unchanged.
 
 ### Changes
+- Update CCF to 7.0.30, including QuickJS stack, execution-time and direct-eval
+  fixes, faster committed ledger chunk lookups, and availability of chunks
+  committed during recovery as soon as the recovered service opens.
 - Update CCF to 7.0.29, including stricter SNP certificate extension checks,
   startup validation of endpoint filters, and bounded Fluentd export queues.
 - pyscitt 0.17.0 verifies receipts with `ccf.receipt.verify_cose` (CCF 7.0.24
