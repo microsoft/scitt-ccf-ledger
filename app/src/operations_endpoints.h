@@ -165,7 +165,6 @@ namespace scitt
     ccf::endpoints::CommandEndpointContext& ctx, const ccf::TxID& tx_id)
   {
     std::string tx_str = tx_id.to_str();
-    SCITT_TRACE("New operation was locally committed with tx={}", tx_str);
 
     ctx.rpc_ctx->set_response_header(ccf::http::headers::CCF_TX_ID, tx_str);
 

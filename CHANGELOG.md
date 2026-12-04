@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   `process_id` and `h_ts`. The log message's nested `h_ts` is unchanged.
 
 ### Changes
+- Reduce `POST /entries` lifecycle logging to one completion record and add the
+  final consensus outcome, including transaction ID and status, for
+  `waitForCommit=true` registrations.
 - Update CCF to 7.0.30, including QuickJS stack, execution-time and direct-eval
   fixes, faster committed ledger chunk lookups, and availability of chunks
   committed during recovery as soon as the recovered service opens.
