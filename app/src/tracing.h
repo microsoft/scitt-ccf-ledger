@@ -29,11 +29,13 @@ namespace scitt
 
   inline thread_local std::optional<std::string> request_id;
   inline thread_local std::optional<std::string> client_request_id;
+  inline thread_local bool request_end_deferred = false;
 
   static void clear_trace_state()
   {
     request_id = std::nullopt;
     client_request_id = std::nullopt;
+    request_end_deferred = false;
   }
 
   static long diff_timespec_ms(
@@ -172,7 +174,13 @@ namespace scitt
     const std::function<ccf::ApiResult(::timespec& time)>& get_time)
   {
     return [fn, path, get_time](ccf::endpoints::EndpointContext& ctx) {
-      auto cleanup = finally(clear_trace_state);
+      bool clear_trace_state_on_exit = true;
+      auto cleanup = finally([&]() {
+        if (clear_trace_state_on_exit)
+        {
+          clear_trace_state();
+        }
+      });
 
       request_id = create_request_id();
       ctx.rpc_ctx->set_response_header(REQUEST_ID_HEADER, request_id.value());
@@ -219,9 +227,14 @@ namespace scitt
 
       fn(ctx);
 
-      if (
-        !app_data.defer_request_end ||
-        ctx.rpc_ctx->get_response_status() >= HTTP_STATUS_BAD_REQUEST)
+      const bool defer_request_end = app_data.defer_request_end &&
+        ctx.rpc_ctx->get_response_status() < HTTP_STATUS_BAD_REQUEST;
+      if (defer_request_end)
+      {
+        request_end_deferred = true;
+        clear_trace_state_on_exit = false;
+      }
+      else
       {
         log_request_end(ctx.rpc_ctx, FN_STAGE_MAIN, path, get_time);
       }

@@ -133,6 +133,27 @@ namespace scitt
     }
 
   public:
+    void handle_event_request_completed(
+      const ccf::endpoints::RequestCompletedEvent& event) override
+    {
+      ccf::UserEndpointRegistry::handle_event_request_completed(event);
+
+      if (request_end_deferred)
+      {
+        if (event.status >= HTTP_STATUS_BAD_REQUEST)
+        {
+          SCITT_INFO(
+            "::END:: Stage={} Verb={} Path={} Status={} TimeMs={}",
+            FN_STAGE_MAIN,
+            event.method,
+            event.dispatch_path,
+            event.status,
+            event.exec_time.count());
+        }
+        clear_trace_state();
+      }
+    }
+
     AppEndpoints(ccf::AbstractNodeContext& context_) :
       ccf::UserEndpointRegistry(context_)
     {
@@ -190,11 +211,10 @@ namespace scitt
                 info.rpc_ctx->set_response_header(
                   ccf::http::headers::CONTENT_TYPE,
                   cbor::CBOR_ERROR_CONTENT_TYPE);
-                info.rpc_ctx->set_response_body(
-                  cbor::cbor_error(
-                    errors::InternalError,
-                    "The submission could not be committed and was rolled "
-                    "back, please retry"));
+                info.rpc_ctx->set_response_body(cbor::cbor_error(
+                  errors::InternalError,
+                  "The submission could not be committed and was rolled "
+                  "back, please retry"));
                 log_request_end(
                   info.rpc_ctx,
                   FN_STAGE_CONSENSUS,
@@ -214,6 +234,15 @@ namespace scitt
                 SCITT_FAIL(
                   "Committed transaction receipt is unavailable TxId={}",
                   info.tx_id.to_str());
+                log_request_end(
+                  info.rpc_ctx,
+                  FN_STAGE_CONSENSUS,
+                  "/entries",
+                  [this](::timespec& time) {
+                    return this->get_untrusted_host_time_v1(time);
+                  },
+                  info.tx_id,
+                  false);
                 return;
               }
 
