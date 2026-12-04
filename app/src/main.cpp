@@ -211,11 +211,10 @@ namespace scitt
                 info.rpc_ctx->set_response_header(
                   ccf::http::headers::CONTENT_TYPE,
                   cbor::CBOR_ERROR_CONTENT_TYPE);
-                info.rpc_ctx->set_response_body(
-                  cbor::cbor_error(
-                    errors::InternalError,
-                    "The submission could not be committed and was rolled "
-                    "back, please retry"));
+                info.rpc_ctx->set_response_body(cbor::cbor_error(
+                  errors::InternalError,
+                  "The submission could not be committed and was rolled "
+                  "back, please retry"));
                 log_request_end(
                   info.rpc_ctx,
                   FN_STAGE_CONSENSUS,
