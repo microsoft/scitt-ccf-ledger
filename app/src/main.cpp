@@ -166,24 +166,44 @@ namespace scitt
         {
           throw BadRequestJsonError(errors::QueryParameterError, error_reason);
         }
+        AppData& app_data = get_app_data(ctx.rpc_ctx);
+        app_data.defer_request_end = true;
+        app_data.wait_for_commit = wait_for_commit;
+
         const bool scrapi = is_scrapi_v9(ctx);
         if (wait_for_commit)
         {
           ctx.rpc_ctx->set_consensus_committed_function(
-            [&context_, scrapi](ccf::endpoints::CommittedTxInfo& info) {
+            [this, &context_, scrapi](ccf::endpoints::CommittedTxInfo& info) {
+              auto cleanup = finally(clear_trace_state);
+              AppData& app_data = get_app_data(info.rpc_ctx);
+              request_id = app_data.request_id;
+              client_request_id = app_data.client_request_id;
+
               auto host =
                 info.rpc_ctx->get_request_header(ccf::http::headers::HOST);
               if (info.status == ccf::FinalTxStatus::Invalid)
               {
+                app_data.error_code = "TransactionInvalid";
                 info.rpc_ctx->set_response_status(
                   HTTP_STATUS_SERVICE_UNAVAILABLE);
                 info.rpc_ctx->set_response_header(
                   ccf::http::headers::CONTENT_TYPE,
                   cbor::CBOR_ERROR_CONTENT_TYPE);
-                info.rpc_ctx->set_response_body(cbor::cbor_error(
-                  errors::InternalError,
-                  "The submission could not be committed and was rolled "
-                  "back, please retry"));
+                info.rpc_ctx->set_response_body(
+                  cbor::cbor_error(
+                    errors::InternalError,
+                    "The submission could not be committed and was rolled "
+                    "back, please retry"));
+                log_request_end(
+                  info.rpc_ctx,
+                  FN_STAGE_CONSENSUS,
+                  "/entries",
+                  [this](::timespec& time) {
+                    return this->get_untrusted_host_time_v1(time);
+                  },
+                  info.tx_id,
+                  false);
                 return;
               }
 
@@ -191,6 +211,9 @@ namespace scitt
                 ccf::endpoints::build_receipt_for_committed_tx(context_, info);
               if (receipt == nullptr)
               {
+                SCITT_FAIL(
+                  "Committed transaction receipt is unavailable TxId={}",
+                  info.tx_id.to_str());
                 return;
               }
 
@@ -213,6 +236,15 @@ namespace scitt
                     info.tx_id.to_str()));
               }
               info.rpc_ctx->set_response_body(cose_receipt);
+              log_request_end(
+                info.rpc_ctx,
+                FN_STAGE_CONSENSUS,
+                "/entries",
+                [this](::timespec& time) {
+                  return this->get_untrusted_host_time_v1(time);
+                },
+                info.tx_id,
+                false);
             });
         }
 

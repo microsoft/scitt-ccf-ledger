@@ -30,6 +30,8 @@ namespace scitt
     std::optional<std::string> client_request_id;
     std::optional<std::string> error_code;
     timespec start_time;
+    bool defer_request_end = false;
+    bool wait_for_commit = false;
   };
 
   static AppData& get_app_data(const std::shared_ptr<ccf::RpcContext>& ctx)

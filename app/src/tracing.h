@@ -23,6 +23,7 @@ namespace scitt
 
   static constexpr auto FN_STAGE_MAIN = "MAIN";
   static constexpr auto FN_STAGE_POSTCOMMIT = "POSTCOMMIT";
+  static constexpr auto FN_STAGE_CONSENSUS = "CONSENSUS";
 
   static const std::regex CLIENT_REQUEST_ID_REGEX("^[0-9a-zA-Z-]+");
 
@@ -94,7 +95,8 @@ namespace scitt
     const std::string& fn_stage_name,
     const std::string& path,
     const std::function<ccf::ApiResult(::timespec& time)>& get_time,
-    std::optional<ccf::TxID> txid = std::nullopt)
+    std::optional<ccf::TxID> txid = std::nullopt,
+    bool replace_response_on_time_error = true)
   {
     AppData& app_data = get_app_data(rpc_ctx);
 
@@ -107,11 +109,14 @@ namespace scitt
         "while recording end time: {}",
         fn_stage_name,
         ccf::api_result_to_str(result));
-      rpc_ctx->set_response_status(500);
-      rpc_ctx->set_response_header(
-        ccf::http::headers::CONTENT_TYPE, cbor::CBOR_ERROR_CONTENT_TYPE);
-      rpc_ctx->set_response_body(
-        cbor::cbor_error(errors::InternalError, "Failed to get time."));
+      if (replace_response_on_time_error)
+      {
+        rpc_ctx->set_response_status(500);
+        rpc_ctx->set_response_header(
+          ccf::http::headers::CONTENT_TYPE, cbor::CBOR_ERROR_CONTENT_TYPE);
+        rpc_ctx->set_response_body(
+          cbor::cbor_error(errors::InternalError, "Failed to get time."));
+      }
       return;
     }
 
@@ -214,7 +219,12 @@ namespace scitt
 
       fn(ctx);
 
-      log_request_end(ctx.rpc_ctx, FN_STAGE_MAIN, path, get_time);
+      if (
+        !app_data.defer_request_end ||
+        ctx.rpc_ctx->get_response_status() >= HTTP_STATUS_BAD_REQUEST)
+      {
+        log_request_end(ctx.rpc_ctx, FN_STAGE_MAIN, path, get_time);
+      }
     };
   }
 
@@ -228,18 +238,21 @@ namespace scitt
     const std::string& path,
     const std::function<ccf::ApiResult(::timespec& time)>& get_time)
   {
-    return
-      [fn, path, get_time](
-        ccf::endpoints::CommandEndpointContext& ctx, const ccf::TxID& txid) {
-        auto cleanup = finally(clear_trace_state);
+    return [fn, path, get_time](
+             ccf::endpoints::CommandEndpointContext& ctx,
+             const ccf::TxID& txid) {
+      auto cleanup = finally(clear_trace_state);
 
-        AppData& app_data = get_app_data(ctx.rpc_ctx);
-        request_id = app_data.request_id;
-        client_request_id = app_data.client_request_id;
+      AppData& app_data = get_app_data(ctx.rpc_ctx);
+      request_id = app_data.request_id;
+      client_request_id = app_data.client_request_id;
 
-        fn(ctx, txid);
+      fn(ctx, txid);
 
+      if (!app_data.wait_for_commit)
+      {
         log_request_end(ctx.rpc_ctx, FN_STAGE_POSTCOMMIT, path, get_time, txid);
-      };
+      }
+    };
   }
 }
