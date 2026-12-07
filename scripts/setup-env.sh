@@ -4,11 +4,30 @@
 
 set -ex
 
-CCF_VERSION=${CCF_VERSION:-"7.0.27"}
+CCF_VERSION=${CCF_VERSION:-"7.0.30"}
+# SHA-256 of the ccf_devel_*_x86_64.rpm asset of the ccf-<CCF_VERSION> release,
+# as GitHub lists it; set it too whenever CCF_VERSION changes or is overridden.
+CCF_RPM_SHA256=${CCF_RPM_SHA256:-"3d66b2d63fef33a49559c15b77f311f8fa5675c3e320cad6260256b0360eeebb"}
 
-tdnf update -y
+# Runs a command up to 3 times, because package servers fail transiently (for
+# example with HTTP 429 from packages.microsoft.com).
+retry() {
+    local attempt status
+    for attempt in 1 2 3; do
+        if "$@"; then
+            return 0
+        else
+            status=$?
+        fi
+        if [ "${attempt}" -lt 3 ]; then
+            echo "'$*' failed (attempt ${attempt} of 3), retrying in $((attempt * 60)) s" >&2
+            sleep $((attempt * 60))
+        fi
+    done
+    return "${status}"
+}
 
-tdnf install -y \
+retry tdnf install -y \
     git \
     build-essential \
     python3-pip \
@@ -22,19 +41,10 @@ tdnf install -y \
 CCF_RPM="ccf_devel_${CCF_VERSION//-/_}_x86_64.rpm"
 curl -L "https://github.com/microsoft/CCF/releases/download/ccf-${CCF_VERSION}/${CCF_RPM}" -o ccf.rpm
 
-# Verify the download against the SHA-256 that GitHub publishes for the release
-# asset (the 'digest' field of the release API). This pulls the expected hash
-# from the CCF release instead of hardcoding it per version.
-CCF_RPM_SHA256=$(curl -sSL "https://api.github.com/repos/microsoft/CCF/releases/tags/ccf-${CCF_VERSION}" \
-    | jq -r --arg name "${CCF_RPM}" '.assets[] | select(.name == $name) | .digest | ltrimstr("sha256:")')
-if [ -z "${CCF_RPM_SHA256}" ]; then
-    echo "ERROR: could not resolve published SHA-256 for ${CCF_RPM} from the CCF release" >&2
-    exit 1
-fi
 # sha256sum exits non-zero (aborting via 'set -e') on mismatch.
 echo "${CCF_RPM_SHA256}  ccf.rpm" | sha256sum -c -
 
-tdnf install -y ./ccf.rpm
+retry tdnf install -y ./ccf.rpm
 rm -f ccf.rpm
 
 # If GITHUB_WORKSPACE is set, add it to the git safe directory list

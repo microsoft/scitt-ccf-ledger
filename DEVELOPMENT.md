@@ -39,9 +39,9 @@ It is expected that you have Azure Linux 3.0. Follow the steps below to setup yo
 
 2. Install dependencies:
     ```sh
-    wget https://github.com/microsoft/CCF/archive/refs/tags/ccf-7.0.27.tar.gz
-    tar xvzf ccf-7.0.27.tar.gz
-    cd CCF-ccf-7.0.27/scripts/
+    wget https://github.com/microsoft/CCF/archive/refs/tags/ccf-7.0.30.tar.gz
+    tar xvzf ccf-7.0.30.tar.gz
+    cd CCF-ccf-7.0.30/scripts/
     ./setup-dev.sh
     ```
 
@@ -53,7 +53,16 @@ The CCF release is named in six files: `docker/Dockerfile`,
 Python CCF minimum in `pyscitt/setup.py` and `test/requirements.txt` if the
 older Python package no longer works, preserving the `<8` upper bound.
 The image build reads the tdnf snapshot time out of the release's own
-`reproduce.json` rather than repeating it.
+`reproduce.json` rather than repeating it. `.devcontainer/Dockerfile` and
+`scripts/setup-env.sh` also pin `CCF_RPM_SHA256`, the SHA-256 of the release's
+`ccf_devel_*_x86_64.rpm` asset, whose name has `_` where the version has `-`. Set
+both to the digest GitHub lists for that asset, without its `sha256:` prefix;
+neither check below reads these pins:
+
+```sh
+gh release view ccf-<version> -R microsoft/CCF --json assets \
+    --jq '.assets[] | select(.name | startswith("ccf_devel_") and endswith("_x86_64.rpm")) | .digest'
+```
 
 Then confirm they agree, and that the new release publishes what the build
 fetches:

@@ -6,10 +6,33 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Upgrade notes
+- CCF 7.0.29 validates `accepted_endpoints` regular expressions at startup,
+  including with `--check`; invalid patterns now prevent nodes from starting.
+- Deployments using CCF's experimental Fluentd exporter must rename
+  `observability.fluentd[].queue_capacity` to `max_queued_records`; the old key
+  is ignored. Collectors must read envelope fields `pid` and `m_ts` instead of
+  `process_id` and `h_ts`. The log message's nested `h_ts` is unchanged.
+
 ### Changes
+- Update CCF to 7.0.30, including QuickJS stack, execution-time and direct-eval
+  fixes, faster committed ledger chunk lookups, and availability of chunks
+  committed during recovery as soon as the recovered service opens.
+- Update CCF to 7.0.29, including stricter SNP certificate extension checks,
+  startup validation of endpoint filters, and bounded Fluentd export queues.
+- pyscitt 0.17.0 verifies receipts with `ccf.receipt.verify_cose` (CCF 7.0.24
+  or later), rejecting malformed inclusion proofs and inconsistent roots.
+- `scitt validate statement.cose --receipt receipt.cose` verifies a raw
+  receipt against the exact bytes of the original signed statement with an
+  empty unprotected header, without re-encoding it.
+- Update CCF to 7.0.28, including QuickJS runtime fixes, application readiness
+  checks in CCF's sandbox tools, and hardened key unwrapping and snapshot recovery.
 - Update CCF to 7.0.27, adopting TAV 2.0's bounded CBOR parsing and unified
   exception API, and CCF's clarified service-isolation requirements for
   automatic recovery traffic.
+- Remove the 64 KiB size cap for registrations admitted without HTTP
+  authentication. `maxSignedStatementBytes` (default 1 MiB) limits all
+  registrations.
 - Remove the `GET /entries/txIds` endpoint and the entry and operations
   indexing strategies. Registrations no longer write to
   `public:scitt.operations`; entries already in the ledger are unaffected.
@@ -30,6 +53,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   `/commit`, `/tx`, `/receipt` and `/receipt/cose`. Use `/node/commit` and
   `/node/tx` for the commit state, and SCITT's own endpoints for entries and
   receipts.
+- Fix fresh pyscitt installations rejecting valid transparent statements in
+  `scitt validate` and `scitt pretty-receipt` by decoding COSE_Sign1 arrays
+  in a form compatible with `pycose` on `cbor2` 6.
 
 ## [0.21.0]
 ### Upgrade notes
