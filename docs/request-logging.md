@@ -9,10 +9,8 @@ If CCF invokes its local-commit hook, the existing `END Stage=POSTCOMMIT`
 record with `TxId` is retained. Both END stages are emitted at final completion,
 in MAIN/POSTCOMMIT order, and report the same final response status and duration
 from the initial request attempt, rather than a provisional handler status.
-No TPAL-specific identity, denial, or transaction-size fields are added.
 
-The implementation follows [TPAL PR 551](https://github.com/microsoft/TPAL/pull/551)
-(`f816bee`), adapted to SCITT's format:
+Request completion is logged as follows:
 
 | Case | SCITT completion |
 | --- | --- |
@@ -32,8 +30,8 @@ The implementation follows [TPAL PR 551](https://github.com/microsoft/TPAL/pull/
 | Missing/mismatched scope or occupied RPC user data | Error diagnostic; handlers, authentication and consensus callbacks still execute; foreign data is not overwritten |
 | Consensus callback throws `std::exception` | Error diagnostic and final 500 CBOR `InternalError`, rather than closing the session without a response |
 
-The last row intentionally adopts TPAL's response-behavior change, not merely
-its logging. SCITT retains its existing CBOR error format. Timing failures are
+The last row intentionally changes the response, not only the logging. SCITT
+retains its existing CBOR error format. Timing failures are
 diagnosed without replacing the application's response; unavailable durations
 use `TimeMs=-1`. Completion runs after CCF's request error boundary, so any
 failure to restore response IDs or emit END is logged as a FAIL diagnostic and
@@ -54,8 +52,6 @@ remain CCF diagnostics. Asynchronous internal-forwarding timeouts still cannot
 produce an application END/504 or restored response IDs. CCF 7.0.30 handles
 lookup exceptions within its retry boundary; final events restore response IDs.
 The node and governance registries are outside SCITT's application registry.
-TPAL's certificate/role/hook authorization, impersonation, private-ledger query
-redaction and decoded `contentsBytes` have no SCITT equivalent and are not added.
 
 Regression coverage is in `app/unit-tests/tracing_test.cpp` and
 `test/test_tracing.py`; both are included in the existing native/functional test
