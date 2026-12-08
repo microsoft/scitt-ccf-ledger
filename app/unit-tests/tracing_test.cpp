@@ -5,6 +5,7 @@
 #include "http_error.h"
 #include "tracing_endpoint_registry.h"
 
+#include <ccf/_private/kv/compacted_version_conflict.h>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
@@ -156,10 +157,10 @@ namespace
        std::string&&,
        const std::vector<nlohmann::json>&),
       (override));
-    MOCK_METHOD(void, set_error, (ccf::ErrorDetails &&), (override));
+    MOCK_METHOD(void, set_error, (ccf::ErrorDetails&&), (override));
     MOCK_METHOD(void, set_apply_writes, (bool), (override));
     MOCK_METHOD(
-      void, set_claims_digest, (ccf::ClaimsDigest::Digest &&), (override));
+      void, set_claims_digest, (ccf::ClaimsDigest::Digest&&), (override));
   };
 
   class CapturedLogs : public ccf::logger::AbstractLogger
@@ -524,27 +525,54 @@ namespace
       logs->matching("No request log scope for consensus callback").size(), 3);
   }
 
-  TEST_F(TracingTest, LookupExceptionCompletesAndClearsBridgeBeforeRethrow)
+  TEST_F(TracingTest, LookupExceptionWaitsForFinalFrameworkStatus)
   {
     EXPECT_CALL(*rpc, get_method())
       .WillOnce(Throw(std::runtime_error("lookup")));
     EXPECT_THROW(registry.find_endpoint(tx, *rpc), std::runtime_error);
+    EXPECT_TRUE(get_request_scope());
+    EXPECT_TRUE(logs->matching("::END::").empty());
+    rpc->clear_response_headers();
+    registry.handle_event_dispatch_failed({"/entries", 400});
+    EXPECT_FALSE(get_request_scope());
+    ASSERT_EQ(logs->matching("::END:: Stage=MAIN").size(), 1);
+    EXPECT_THAT(
+      logs->matching("::END:: Stage=MAIN")[0], HasSubstr("Status=400"));
+    EXPECT_TRUE(rpc->response_headers.contains(std::string(REQUEST_ID_HEADER)));
+  }
+
+  TEST_F(TracingTest, AllowedVerbLookupExceptionWaitsForFinalFrameworkStatus)
+  {
+    begin();
+    EXPECT_CALL(*rpc, get_method())
+      .WillOnce(Throw(std::runtime_error("verbs")));
+    EXPECT_THROW(registry.get_allowed_verbs(tx, *rpc), std::runtime_error);
+    EXPECT_TRUE(get_request_scope());
+    EXPECT_TRUE(logs->matching("::END::").empty());
+    registry.handle_event_dispatch_failed({"/entries", 500});
     EXPECT_FALSE(get_request_scope());
     ASSERT_EQ(logs->matching("::END:: Stage=MAIN").size(), 1);
     EXPECT_THAT(
       logs->matching("::END:: Stage=MAIN")[0], HasSubstr("Status=500"));
   }
 
-  TEST_F(TracingTest, AllowedVerbLookupExceptionCompletesAndClearsBridge)
+  TEST_F(TracingTest, LookupRetryPreservesScopeAndDoesNotLogFailure)
   {
-    begin();
     EXPECT_CALL(*rpc, get_method())
-      .WillOnce(Throw(std::runtime_error("verbs")));
-    EXPECT_THROW(registry.get_allowed_verbs(tx, *rpc), std::runtime_error);
-    EXPECT_FALSE(get_request_scope());
-    ASSERT_EQ(logs->matching("::END:: Stage=MAIN").size(), 1);
-    EXPECT_THAT(
-      logs->matching("::END:: Stage=MAIN")[0], HasSubstr("Status=500"));
+      .WillOnce(Throw(ccf::kv::CompactedVersionConflict("lookup conflict")))
+      .WillOnce(Return("/entries"));
+    EXPECT_THROW(
+      registry.find_endpoint(tx, *rpc), ccf::kv::CompactedVersionConflict);
+    const auto scope = get_request_scope();
+    ASSERT_TRUE(scope);
+    const auto id = scope->request_id;
+    EXPECT_TRUE(logs->matching("::END::").empty());
+    registry.find_endpoint(tx, *rpc);
+    EXPECT_EQ(get_request_scope(), scope);
+    EXPECT_EQ(scope->request_id, id);
+    registry.handle_event_dispatch_failed({"/entries", 404});
+    EXPECT_EQ(logs->matching("::END:: Stage=MAIN").size(), 1);
+    EXPECT_TRUE(logs->matching("Status=500").empty());
   }
 
   TEST_F(TracingTest, ClockFailureIsDiagnosedWithoutChangingResponse)

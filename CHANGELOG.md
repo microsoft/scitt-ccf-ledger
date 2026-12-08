@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changes
+- Expand request logging to authentication, routing and final framework
+  failures while retaining the existing MAIN/POSTCOMMIT log structure.
+
+## [0.22.0]
 ### Upgrade notes
 - CCF 7.0.29 validates `accepted_endpoints` regular expressions at startup,
   including with `--check`; invalid patterns now prevent nodes from starting.
@@ -56,6 +61,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Fix fresh pyscitt installations rejecting valid transparent statements in
   `scitt validate` and `scitt pretty-receipt` by decoding COSE_Sign1 arrays
   in a form compatible with `pycose` on `cbor2` 6.
+
+[0.22.0]: https://github.com/microsoft/scitt-ccf-ledger/releases/tag/0.22.0
 
 ## [0.21.0]
 ### Upgrade notes

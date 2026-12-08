@@ -20,29 +20,9 @@ namespace scitt
       begin_request_tracing(rpc_ctx, [this](timespec& time) {
         return get_untrusted_host_time_v1(time);
       });
-      try
-      {
-        return ccf::UserEndpointRegistry::find_endpoint(tx, rpc_ctx);
-      }
-      catch (...)
-      {
-        finish_request_tracing(HTTP_STATUS_INTERNAL_SERVER_ERROR);
-        throw;
-      }
-    }
-
-    std::set<ccf::RESTVerb> get_allowed_verbs(
-      ccf::kv::Tx& tx, const ccf::RpcContext& rpc_ctx) override
-    {
-      try
-      {
-        return ccf::UserEndpointRegistry::get_allowed_verbs(tx, rpc_ctx);
-      }
-      catch (...)
-      {
-        finish_request_tracing(HTTP_STATUS_INTERNAL_SERVER_ERROR);
-        throw;
-      }
+      // CCF handles lookup exceptions inside its retry loop and reports the
+      // final status through the registry event, including cleared headers.
+      return ccf::UserEndpointRegistry::find_endpoint(tx, rpc_ctx);
     }
 
     void execute_endpoint(

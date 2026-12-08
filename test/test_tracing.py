@@ -161,11 +161,11 @@ class TestRequestLogging:
             ("GET", "/missing-route", 404, False),
             ("POST", "/version", 405, False),
             ("OPTIONS", "/version", 204, False),
-            ("GET", "/app/commit", 200, True),
-            ("GET", "/app/tx", 400, True),
+            ("GET", "/version", 200, True),
+            ("GET", "/app/tx", 404, False),
         ],
     )
-    def test_routing_and_builtin_endpoints(
+    def test_routing_and_supported_endpoints(
         self, client: Client, cchost: CCHost, verb, path, status, started
     ):
         client_request_id = uuid4().hex

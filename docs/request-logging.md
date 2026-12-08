@@ -26,7 +26,7 @@ The implementation follows [TPAL PR 551](https://github.com/microsoft/TPAL/pull/
 | Internal forwarding | No false successful follower END; primary logs local execution |
 | Direct/redirected `waitForCommit` | END(s) wait for the consensus callback's final status |
 | Internally forwarded `waitForCommit` | Synchronous END(s); CCF does not invoke that callback on forwarded responses |
-| Endpoint/allowed-verb lookup exception | MAIN END with 500, clear the synchronous scope, then rethrow |
+| Endpoint/allowed-verb lookup exception | CCF handles the exception and emits MAIN END with the final status; retryable lookup conflicts retain the same scope and ID |
 | Unscoped readiness/backpressure rejection | Existing INFO `DispatchFailedEvent: <path> <status>`, escaped and capped, no invented END |
 | Unscoped completion | INFO `RequestCompletedEvent: status=<status>, scope=unavailable`, no invented IDs |
 | Missing/mismatched scope or occupied RPC user data | Error diagnostic; handlers, authentication and consensus callbacks still execute; foreign data is not overwritten |
@@ -49,8 +49,8 @@ after escaping and do not split generated escapes or change the request.
 
 HTTP parsing, transport and request-size rejections before application lookup
 remain CCF diagnostics. Asynchronous internal-forwarding timeouts still cannot
-produce an application END/504 or restored response IDs. Lookup exceptions
-produce an END, but CCF's outer error response cannot preserve these headers.
+produce an application END/504 or restored response IDs. CCF 7.0.30 handles
+lookup exceptions within its retry boundary; final events restore response IDs.
 The node and governance registries are outside SCITT's application registry.
 TPAL's certificate/role/hook authorization, impersonation, private-ledger query
 redaction and decoded `contentsBytes` have no SCITT equivalent and are not added.
