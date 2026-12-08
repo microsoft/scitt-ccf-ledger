@@ -5,7 +5,7 @@ Measured on 2026-12-08 after repairing PR #517. All log payloads below are captu
 ## Versions and method
 
 - Main: `cba68ae587b31df01f22d39383908efa263a7cf2`.
-- Repaired PR code: `405f503d3419c6b838a9b19fd56beef958a3671e` (`feat/tpal-request-logging`). Later follow-ups change only documentation and native-test lint compatibility; the measured production logging implementation is identical.
+- Repaired PR code: `481af9579894cf6f03f21ae14c63b2ade0ae1a54` (`feat/tpal-request-logging`), including the merge-safety follow-up that retains the existing authentication audit line and contains completion-telemetry failures. All PR evidence below was recaptured from this exact build.
 - Both executables were built from these exact commits with CCF 7.0.30, Clang 18.1.8, Ninja and Debug configuration, using the same dependency source cache and Azure Linux runtime.
 - Official CCF RPM SHA-256: `3d66b2d63fef33a49559c15b77f311f8fa5675c3e320cad6260256b0360eeebb`.
 - Each side ran a fresh single-node ledger and fresh three-node forwarding and redirect networks. The three-node runs used four worker threads and identical constitutions, policy and authentication settings.
@@ -19,7 +19,7 @@ All 182 matched live cases returned the same HTTP status on main and PR. The cha
 
 | Issue | Main | Repaired PR |
 | --- | --- | --- |
-| Authentication failures (5 variants) | Client-ID-only INFO denial; no structured END/server ID | Correlated `MAIN 401 Code=InvalidAuthenticationInfo`, echoed IDs; reason at DEBUG |
+| Authentication failures (5 variants) | INFO audit with Reason; no structured END/server ID | Same INFO audit line, plus correlated `MAIN 401 Code=InvalidAuthenticationInfo` and echoed IDs |
 | Unknown route, wrong verb, OPTIONS, removed route | Dispatch diagnostic only | END-only `404`, `405`, `204`, `404`, echoed IDs |
 | Registrations | MAIN reports provisional `200` | MAIN reports final `202`/`303`/`201` |
 | Direct/followed waitForCommit | POSTCOMMIT reports `202`/`303` although HTTP is `201` | Both stages report `201` after callback |
@@ -53,11 +53,11 @@ All 144 concurrent registrations per version returned 202. Every request had one
 | malformed-statement | 400 | MAIN 400 `InvalidInput` | MAIN 400 `InvalidInput` | Preserves correct 400 and InvalidInput |
 | whitespace-client-id | 200 | MAIN 200 | MAIN 200 | Escapes field-separating whitespace; response header stays original |
 | long-metadata | 200 | MAIN 200 | MAIN 200 | Bounds logged query, URL and client ID; response header stays original |
-| missing-jwt | 401 | Client-ID-only INFO denial; no END/server ID | MAIN 401 `InvalidAuthenticationInfo` | Adds correlated 401/Code and response IDs; reason remains DEBUG |
-| malformed-jwt | 401 | Client-ID-only INFO denial; no END/server ID | MAIN 401 `InvalidAuthenticationInfo` | Adds correlated 401/Code and response IDs; reason remains DEBUG |
-| untrusted-jwt | 401 | Client-ID-only INFO denial; no END/server ID | MAIN 401 `InvalidAuthenticationInfo` | Adds correlated 401/Code and response IDs; reason remains DEBUG |
-| wrong-claims | 401 | Client-ID-only INFO denial; no END/server ID | MAIN 401 `InvalidAuthenticationInfo` | Adds correlated 401/Code and response IDs; reason remains DEBUG |
-| expired-jwt | 401 | Client-ID-only INFO denial; no END/server ID | MAIN 401 `InvalidAuthenticationInfo` | Adds correlated 401/Code and response IDs; reason remains DEBUG |
+| missing-jwt | 401 | Client-ID-only INFO denial; no END/server ID | MAIN 401 `InvalidAuthenticationInfo` | Keeps the identical INFO audit; adds correlated END 401/Code and response IDs |
+| malformed-jwt | 401 | Client-ID-only INFO denial; no END/server ID | MAIN 401 `InvalidAuthenticationInfo` | Keeps the identical INFO audit; adds correlated END 401/Code and response IDs |
+| untrusted-jwt | 401 | Client-ID-only INFO denial; no END/server ID | MAIN 401 `InvalidAuthenticationInfo` | Keeps the identical INFO audit; adds correlated END 401/Code and response IDs |
+| wrong-claims | 401 | Client-ID-only INFO denial; no END/server ID | MAIN 401 `InvalidAuthenticationInfo` | Keeps the identical INFO audit; adds correlated END 401/Code and response IDs |
+| expired-jwt | 401 | Client-ID-only INFO denial; no END/server ID | MAIN 401 `InvalidAuthenticationInfo` | Keeps the identical INFO audit; adds correlated END 401/Code and response IDs |
 | registration-legacy-async | 202 | MAIN 200; POSTCOMMIT 202 | MAIN 202; POSTCOMMIT 202 | Fixes MAIN 200 -> final 202 |
 | registration-legacy-wait | 201 | MAIN 200; POSTCOMMIT 202 | MAIN 201; POSTCOMMIT 201 | Fixes MAIN 200 and POSTCOMMIT 202 -> final 201 |
 | registration-scrapi-async | 303 | MAIN 200; POSTCOMMIT 303 | MAIN 303; POSTCOMMIT 303 | Fixes MAIN 200 -> final 303 |
@@ -137,7 +137,7 @@ DispatchFailedEvent: /version 404
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=GET Path=/version Query= URL=/version Status=200 TimeMs=0 ClientRequestId=ab-success RequestId=aaf1cd5b63cef3ed
+::END:: Stage=MAIN Verb=GET Path=/version Query= URL=/version Status=200 TimeMs=0 ClientRequestId=ab-success RequestId=8e8bbd28c0841031
 ```
 
 
@@ -153,8 +153,8 @@ DispatchFailedEvent: /version 404
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=GET Path=/configuration Query= URL=/configuration Status=200 TimeMs=0 ClientRequestId=ab-configuration RequestId=d9c644c41517ad72
-::END:: Stage=POSTCOMMIT Verb=GET Path=/configuration Query= URL=/configuration Status=200 TxId=2.12 TimeMs=0 ClientRequestId=ab-configuration RequestId=d9c644c41517ad72
+::END:: Stage=MAIN Verb=GET Path=/configuration Query= URL=/configuration Status=200 TimeMs=0 ClientRequestId=ab-configuration RequestId=5532c63b43642397
+::END:: Stage=POSTCOMMIT Verb=GET Path=/configuration Query= URL=/configuration Status=200 TxId=2.13 TimeMs=0 ClientRequestId=ab-configuration RequestId=5532c63b43642397
 ```
 
 
@@ -169,7 +169,7 @@ DispatchFailedEvent: /missing-route 404
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=GET Path=/missing-route Query= URL=/missing-route Status=404 TimeMs=0 ClientRequestId=ab-unknown-route RequestId=c745a1dd912d9dea
+::END:: Stage=MAIN Verb=GET Path=/missing-route Query= URL=/missing-route Status=404 TimeMs=0 ClientRequestId=ab-unknown-route RequestId=a7fe0a1ede7e565d
 ```
 
 
@@ -184,7 +184,7 @@ DispatchFailedEvent: /version 405
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/version Query= URL=/version Status=405 TimeMs=0 ClientRequestId=ab-wrong-verb RequestId=76c31d5f79a63c2e
+::END:: Stage=MAIN Verb=POST Path=/version Query= URL=/version Status=405 TimeMs=0 ClientRequestId=ab-wrong-verb RequestId=dc388a735022259
 ```
 
 
@@ -199,7 +199,7 @@ DispatchFailedEvent: /version 204
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=OPTIONS Path=/version Query= URL=/version Status=204 TimeMs=0 ClientRequestId=ab-options RequestId=d682b9315d75daaa
+::END:: Stage=MAIN Verb=OPTIONS Path=/version Query= URL=/version Status=204 TimeMs=0 ClientRequestId=ab-options RequestId=6a9da49abc7c8282
 ```
 
 
@@ -214,7 +214,7 @@ DispatchFailedEvent: /tx 404
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=GET Path=/app/tx Query= URL=/app/tx Status=404 TimeMs=0 ClientRequestId=ab-removed-builtin RequestId=c57865008732b2ec
+::END:: Stage=MAIN Verb=GET Path=/app/tx Query= URL=/app/tx Status=404 TimeMs=0 ClientRequestId=ab-removed-builtin RequestId=8ec0cd69ea27ac2f
 ```
 
 
@@ -229,7 +229,7 @@ DispatchFailedEvent: /tx 404
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=GET Path=/version Query= URL=/version Status=406 Code=UnsupportedContentType TimeMs=0 ClientRequestId=ab-negotiation RequestId=d1ba729beb7b90d6
+::END:: Stage=MAIN Verb=GET Path=/version Query= URL=/version Status=406 Code=UnsupportedContentType TimeMs=0 ClientRequestId=ab-negotiation RequestId=2df72a4fa8a68d0e
 ```
 
 
@@ -244,7 +244,7 @@ DispatchFailedEvent: /tx 404
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=400 Code=InvalidInput TimeMs=0 ClientRequestId=ab-malformed-statement RequestId=6d7d3cd4b3ec1b87
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=400 Code=InvalidInput TimeMs=0 ClientRequestId=ab-malformed-statement RequestId=524b230c4f59ab88
 ```
 
 
@@ -259,7 +259,7 @@ DispatchFailedEvent: /tx 404
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=GET Path=/version Query= URL=/version Status=200 TimeMs=0 ClientRequestId=ab-whitespace-client-id%20forged=value RequestId=d13952c8baf490de
+::END:: Stage=MAIN Verb=GET Path=/version Query= URL=/version Status=200 TimeMs=0 ClientRequestId=ab-whitespace-client-id%20forged=value RequestId=2a5ae0cde5c06a48
 ```
 
 
@@ -274,7 +274,7 @@ DispatchFailedEvent: /tx 404
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=GET Path=/version Query=q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...[truncated] URL=/version?q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa Status=200 TimeMs=0 ClientRequestId=ab-long-metadataxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...[truncated] RequestId=2e965721689fcaf1
+::END:: Stage=MAIN Verb=GET Path=/version Query=q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa...[truncated] URL=/version?q=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa Status=200 TimeMs=0 ClientRequestId=ab-long-metadataxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...[truncated] RequestId=e41633816365cfce
 ```
 
 
@@ -289,8 +289,8 @@ ClientRequestId=ab-missing-jwt Verb=POST URL=/entries Status=401 Code=InvalidAut
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=401 Code=InvalidAuthenticationInfo TimeMs=0 ClientRequestId=ab-missing-jwt RequestId=7cbfd239117c1fc
-JWT authentication failed: Missing authorization header ClientRequestId=ab-missing-jwt RequestId=7cbfd239117c1fc
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=401 Code=InvalidAuthenticationInfo TimeMs=0 ClientRequestId=ab-missing-jwt RequestId=2c49f90a054ae1fd
+ClientRequestId=ab-missing-jwt Verb=POST URL=/entries Status=401 Code=InvalidAuthenticationInfo Reason=Missing authorization header
 ```
 
 
@@ -305,8 +305,8 @@ ClientRequestId=ab-malformed-jwt Verb=POST URL=/entries Status=401 Code=InvalidA
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=401 Code=InvalidAuthenticationInfo TimeMs=0 ClientRequestId=ab-malformed-jwt RequestId=fb908ddc950a1ddb
-JWT authentication failed: Malformed JWT: must contain exactly 3 parts ClientRequestId=ab-malformed-jwt RequestId=fb908ddc950a1ddb
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=401 Code=InvalidAuthenticationInfo TimeMs=0 ClientRequestId=ab-malformed-jwt RequestId=ebc588bfab1a0948
+ClientRequestId=ab-malformed-jwt Verb=POST URL=/entries Status=401 Code=InvalidAuthenticationInfo Reason=Malformed JWT: must contain exactly 3 parts
 ```
 
 
@@ -321,8 +321,8 @@ ClientRequestId=ab-untrusted-jwt Verb=POST URL=/entries Status=401 Code=InvalidA
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=401 Code=InvalidAuthenticationInfo TimeMs=0 ClientRequestId=ab-untrusted-jwt RequestId=6a368bcb2cafa6b5
-JWT authentication failed: JWT signing key not found for kid 94ef2075f3849ea59c64daff563811af6ad43cc9235f5f48f02e5b87aeb33d51 ClientRequestId=ab-untrusted-jwt RequestId=6a368bcb2cafa6b5
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=401 Code=InvalidAuthenticationInfo TimeMs=0 ClientRequestId=ab-untrusted-jwt RequestId=bd213a21402ec941
+ClientRequestId=ab-untrusted-jwt Verb=POST URL=/entries Status=401 Code=InvalidAuthenticationInfo Reason=JWT signing key not found for kid 5a6444b80415a083cae50a84b6ae69afba964782d6486e53ce9c63c970dc22ce
 ```
 
 
@@ -337,8 +337,8 @@ ClientRequestId=ab-wrong-claims Verb=POST URL=/entries Status=401 Code=InvalidAu
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=401 Code=InvalidAuthenticationInfo TimeMs=0 ClientRequestId=ab-wrong-claims RequestId=51f31caa759e49de
-JWT authentication failed: Missing claim aud ClientRequestId=ab-wrong-claims RequestId=51f31caa759e49de
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=401 Code=InvalidAuthenticationInfo TimeMs=0 ClientRequestId=ab-wrong-claims RequestId=7b1b9ac124c3ee71
+ClientRequestId=ab-wrong-claims Verb=POST URL=/entries Status=401 Code=InvalidAuthenticationInfo Reason=Missing claim aud
 ```
 
 
@@ -353,8 +353,8 @@ ClientRequestId=ab-expired-jwt Verb=POST URL=/entries Status=401 Code=InvalidAut
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=401 Code=InvalidAuthenticationInfo TimeMs=1 ClientRequestId=ab-expired-jwt RequestId=ef0f665476fa0994
-JWT authentication failed: Current time 1796744523 is after token's Expiration Time (exp) claim 1 ClientRequestId=ab-expired-jwt RequestId=ef0f665476fa0994
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=401 Code=InvalidAuthenticationInfo TimeMs=0 ClientRequestId=ab-expired-jwt RequestId=fe0d1c64f80556e6
+ClientRequestId=ab-expired-jwt Verb=POST URL=/entries Status=401 Code=InvalidAuthenticationInfo Reason=Current time 1796754568 is after token's Expiration Time (exp) claim 1
 ```
 
 
@@ -370,8 +370,8 @@ JWT authentication failed: Current time 1796744523 is after token's Expiration T
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query=api-version=&waitForCommit=false URL=/entries?api-version=&waitForCommit=false Status=202 TimeMs=1 ClientRequestId=ab-registration-legacy-async RequestId=3d7e8bed5f4f359d
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=api-version=&waitForCommit=false URL=/entries?api-version=&waitForCommit=false Status=202 TxId=2.21 TimeMs=1 ClientRequestId=ab-registration-legacy-async RequestId=3d7e8bed5f4f359d
+::END:: Stage=MAIN Verb=POST Path=/entries Query=api-version=&waitForCommit=false URL=/entries?api-version=&waitForCommit=false Status=202 TimeMs=1 ClientRequestId=ab-registration-legacy-async RequestId=36ed5cfe8afb3111
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=api-version=&waitForCommit=false URL=/entries?api-version=&waitForCommit=false Status=202 TxId=2.22 TimeMs=1 ClientRequestId=ab-registration-legacy-async RequestId=36ed5cfe8afb3111
 ```
 
 
@@ -387,8 +387,8 @@ JWT authentication failed: Current time 1796744523 is after token's Expiration T
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query=api-version=&waitForCommit=true URL=/entries?api-version=&waitForCommit=true Status=201 TimeMs=25 ClientRequestId=ab-registration-legacy-wait RequestId=22c82efdf16409fb
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=api-version=&waitForCommit=true URL=/entries?api-version=&waitForCommit=true Status=201 TxId=2.23 TimeMs=25 ClientRequestId=ab-registration-legacy-wait RequestId=22c82efdf16409fb
+::END:: Stage=MAIN Verb=POST Path=/entries Query=api-version=&waitForCommit=true URL=/entries?api-version=&waitForCommit=true Status=201 TimeMs=30 ClientRequestId=ab-registration-legacy-wait RequestId=be22e154f64e6840
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=api-version=&waitForCommit=true URL=/entries?api-version=&waitForCommit=true Status=201 TxId=2.24 TimeMs=30 ClientRequestId=ab-registration-legacy-wait RequestId=be22e154f64e6840
 ```
 
 
@@ -404,8 +404,8 @@ JWT authentication failed: Current time 1796744523 is after token's Expiration T
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query=api-version=2026-03-26&waitForCommit=false URL=/entries?api-version=2026-03-26&waitForCommit=false Status=303 TimeMs=1 ClientRequestId=ab-registration-scrapi-async RequestId=9eb48ab0c9846251
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=api-version=2026-03-26&waitForCommit=false URL=/entries?api-version=2026-03-26&waitForCommit=false Status=303 TxId=2.25 TimeMs=1 ClientRequestId=ab-registration-scrapi-async RequestId=9eb48ab0c9846251
+::END:: Stage=MAIN Verb=POST Path=/entries Query=api-version=2026-03-26&waitForCommit=false URL=/entries?api-version=2026-03-26&waitForCommit=false Status=303 TimeMs=1 ClientRequestId=ab-registration-scrapi-async RequestId=59a36bdb16fcff19
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=api-version=2026-03-26&waitForCommit=false URL=/entries?api-version=2026-03-26&waitForCommit=false Status=303 TxId=2.26 TimeMs=1 ClientRequestId=ab-registration-scrapi-async RequestId=59a36bdb16fcff19
 ```
 
 
@@ -421,8 +421,8 @@ JWT authentication failed: Current time 1796744523 is after token's Expiration T
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query=api-version=2026-03-26&waitForCommit=true URL=/entries?api-version=2026-03-26&waitForCommit=true Status=201 TimeMs=90 ClientRequestId=ab-registration-scrapi-wait RequestId=e034b4f9ab694849
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=api-version=2026-03-26&waitForCommit=true URL=/entries?api-version=2026-03-26&waitForCommit=true Status=201 TxId=2.27 TimeMs=90 ClientRequestId=ab-registration-scrapi-wait RequestId=e034b4f9ab694849
+::END:: Stage=MAIN Verb=POST Path=/entries Query=api-version=2026-03-26&waitForCommit=true URL=/entries?api-version=2026-03-26&waitForCommit=true Status=201 TimeMs=89 ClientRequestId=ab-registration-scrapi-wait RequestId=3e9b94632f3b4e30
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=api-version=2026-03-26&waitForCommit=true URL=/entries?api-version=2026-03-26&waitForCommit=true Status=201 TxId=2.28 TimeMs=89 ClientRequestId=ab-registration-scrapi-wait RequestId=3e9b94632f3b4e30
 ```
 
 
@@ -437,7 +437,7 @@ JWT authentication failed: Current time 1796744523 is after token's Expiration T
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=400 Code=PolicyError TimeMs=1 ClientRequestId=ab-policy-rejection RequestId=26ac31be01538e37
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=400 Code=PolicyError TimeMs=1 ClientRequestId=ab-policy-rejection RequestId=ac8ed6dc6e6a665c
 ```
 
 
@@ -452,7 +452,7 @@ JWT authentication failed: Current time 1796744523 is after token's Expiration T
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=400 Code=PolicyError TimeMs=1 ClientRequestId=ab-policy-exception RequestId=a42b3c1ce8a15c6a
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=400 Code=PolicyError TimeMs=1 ClientRequestId=ab-policy-exception RequestId=86a8eb4833c042a2
 ```
 
 
@@ -468,8 +468,8 @@ JWT authentication failed: Current time 1796744523 is after token's Expiration T
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=false&api-version= URL=/entries?waitForCommit=false&api-version= Status=202 TimeMs=0 ClientRequestId=ab-backup-async-legacy RequestId=b8d9ff28a1726132
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=waitForCommit=false&api-version= URL=/entries?waitForCommit=false&api-version= Status=202 TxId=2.28 TimeMs=0 ClientRequestId=ab-backup-async-legacy RequestId=b8d9ff28a1726132
+::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=false&api-version= URL=/entries?waitForCommit=false&api-version= Status=202 TimeMs=1 ClientRequestId=ab-backup-async-legacy RequestId=bb980ef2a17873fe
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=waitForCommit=false&api-version= URL=/entries?waitForCommit=false&api-version= Status=202 TxId=2.28 TimeMs=1 ClientRequestId=ab-backup-async-legacy RequestId=bb980ef2a17873fe
 ```
 
 
@@ -496,8 +496,8 @@ No application request log emitted for this case.
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=false&api-version=2026-03-26 URL=/entries?waitForCommit=false&api-version=2026-03-26 Status=303 TimeMs=3 ClientRequestId=ab-backup-async-scrapi RequestId=c7422001cc90945f
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=waitForCommit=false&api-version=2026-03-26 URL=/entries?waitForCommit=false&api-version=2026-03-26 Status=303 TxId=2.30 TimeMs=3 ClientRequestId=ab-backup-async-scrapi RequestId=c7422001cc90945f
+::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=false&api-version=2026-03-26 URL=/entries?waitForCommit=false&api-version=2026-03-26 Status=303 TimeMs=1 ClientRequestId=ab-backup-async-scrapi RequestId=e236dec1a899be76
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=waitForCommit=false&api-version=2026-03-26 URL=/entries?waitForCommit=false&api-version=2026-03-26 Status=303 TxId=2.30 TimeMs=1 ClientRequestId=ab-backup-async-scrapi RequestId=e236dec1a899be76
 ```
 
 
@@ -524,8 +524,8 @@ No application request log emitted for this case.
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=true&api-version= URL=/entries?waitForCommit=true&api-version= Status=202 TimeMs=1 ClientRequestId=ab-backup-wait-legacy RequestId=11926fd1b325cbf1
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=waitForCommit=true&api-version= URL=/entries?waitForCommit=true&api-version= Status=202 TxId=2.32 TimeMs=1 ClientRequestId=ab-backup-wait-legacy RequestId=11926fd1b325cbf1
+::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=true&api-version= URL=/entries?waitForCommit=true&api-version= Status=202 TimeMs=1 ClientRequestId=ab-backup-wait-legacy RequestId=34e47f72b5417898
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=waitForCommit=true&api-version= URL=/entries?waitForCommit=true&api-version= Status=202 TxId=2.32 TimeMs=1 ClientRequestId=ab-backup-wait-legacy RequestId=34e47f72b5417898
 ```
 
 
@@ -552,8 +552,8 @@ No application request log emitted for this case.
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=true&api-version=2026-03-26 URL=/entries?waitForCommit=true&api-version=2026-03-26 Status=303 TimeMs=1 ClientRequestId=ab-backup-wait-scrapi RequestId=e61884221ebe32a
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=waitForCommit=true&api-version=2026-03-26 URL=/entries?waitForCommit=true&api-version=2026-03-26 Status=303 TxId=2.35 TimeMs=1 ClientRequestId=ab-backup-wait-scrapi RequestId=e61884221ebe32a
+::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=true&api-version=2026-03-26 URL=/entries?waitForCommit=true&api-version=2026-03-26 Status=303 TimeMs=1 ClientRequestId=ab-backup-wait-scrapi RequestId=1a74623a360eddd9
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=waitForCommit=true&api-version=2026-03-26 URL=/entries?waitForCommit=true&api-version=2026-03-26 Status=303 TxId=2.35 TimeMs=1 ClientRequestId=ab-backup-wait-scrapi RequestId=1a74623a360eddd9
 ```
 
 
@@ -580,8 +580,8 @@ No application request log emitted for this case.
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=202 TimeMs=1 ClientRequestId=ab-concurrent-0 RequestId=ff5a6360be7b05a7
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=202 TxId=2.37 TimeMs=1 ClientRequestId=ab-concurrent-0 RequestId=ff5a6360be7b05a7
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=202 TimeMs=1 ClientRequestId=ab-concurrent-0 RequestId=413f69f3e7c02f1a
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=202 TxId=2.37 TimeMs=1 ClientRequestId=ab-concurrent-0 RequestId=413f69f3e7c02f1a
 ```
 
 
@@ -597,8 +597,8 @@ No application request log emitted for this case.
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=false&api-version= URL=/entries?waitForCommit=false&api-version= Status=202 TimeMs=1 ClientRequestId=ab-backup-async-legacy RequestId=b09502aa6bd3ad5
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=waitForCommit=false&api-version= URL=/entries?waitForCommit=false&api-version= Status=202 TxId=2.27 TimeMs=1 ClientRequestId=ab-backup-async-legacy RequestId=b09502aa6bd3ad5
+::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=false&api-version= URL=/entries?waitForCommit=false&api-version= Status=202 TimeMs=1 ClientRequestId=ab-backup-async-legacy RequestId=fa741cb1379baa99
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=waitForCommit=false&api-version= URL=/entries?waitForCommit=false&api-version= Status=202 TxId=2.28 TimeMs=1 ClientRequestId=ab-backup-async-legacy RequestId=fa741cb1379baa99
 ```
 
 
@@ -611,7 +611,7 @@ No application request log emitted for this case.
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=false&api-version= URL=/entries?waitForCommit=false&api-version= Status=307 TimeMs=1 ClientRequestId=ab-backup-async-legacy RequestId=6ba623fb1c0751d1
+::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=false&api-version= URL=/entries?waitForCommit=false&api-version= Status=307 TimeMs=0 ClientRequestId=ab-backup-async-legacy RequestId=e855c72951f09e9f
 ```
 
 
@@ -627,8 +627,8 @@ No application request log emitted for this case.
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=false&api-version=2026-03-26 URL=/entries?waitForCommit=false&api-version=2026-03-26 Status=303 TimeMs=1 ClientRequestId=ab-backup-async-scrapi RequestId=28bdedd5a8639075
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=waitForCommit=false&api-version=2026-03-26 URL=/entries?waitForCommit=false&api-version=2026-03-26 Status=303 TxId=2.29 TimeMs=1 ClientRequestId=ab-backup-async-scrapi RequestId=28bdedd5a8639075
+::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=false&api-version=2026-03-26 URL=/entries?waitForCommit=false&api-version=2026-03-26 Status=303 TimeMs=1 ClientRequestId=ab-backup-async-scrapi RequestId=85dcfda348e274aa
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=waitForCommit=false&api-version=2026-03-26 URL=/entries?waitForCommit=false&api-version=2026-03-26 Status=303 TxId=2.30 TimeMs=1 ClientRequestId=ab-backup-async-scrapi RequestId=85dcfda348e274aa
 ```
 
 
@@ -641,7 +641,7 @@ No application request log emitted for this case.
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=false&api-version=2026-03-26 URL=/entries?waitForCommit=false&api-version=2026-03-26 Status=307 TimeMs=0 ClientRequestId=ab-backup-async-scrapi RequestId=78ab72001768f95e
+::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=false&api-version=2026-03-26 URL=/entries?waitForCommit=false&api-version=2026-03-26 Status=307 TimeMs=0 ClientRequestId=ab-backup-async-scrapi RequestId=b19938cae046ad7
 ```
 
 
@@ -657,8 +657,8 @@ No application request log emitted for this case.
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=true&api-version= URL=/entries?waitForCommit=true&api-version= Status=201 TimeMs=73 ClientRequestId=ab-backup-wait-legacy RequestId=d23cc87422ea528d
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=waitForCommit=true&api-version= URL=/entries?waitForCommit=true&api-version= Status=201 TxId=2.31 TimeMs=73 ClientRequestId=ab-backup-wait-legacy RequestId=d23cc87422ea528d
+::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=true&api-version= URL=/entries?waitForCommit=true&api-version= Status=201 TimeMs=177 ClientRequestId=ab-backup-wait-legacy RequestId=4cfcfe6404347f8
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=waitForCommit=true&api-version= URL=/entries?waitForCommit=true&api-version= Status=201 TxId=2.32 TimeMs=177 ClientRequestId=ab-backup-wait-legacy RequestId=4cfcfe6404347f8
 ```
 
 
@@ -671,7 +671,7 @@ No application request log emitted for this case.
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=true&api-version= URL=/entries?waitForCommit=true&api-version= Status=307 TimeMs=0 ClientRequestId=ab-backup-wait-legacy RequestId=5d029cb2b1ada416
+::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=true&api-version= URL=/entries?waitForCommit=true&api-version= Status=307 TimeMs=1 ClientRequestId=ab-backup-wait-legacy RequestId=f7bfddd092f13e77
 ```
 
 
@@ -687,8 +687,8 @@ No application request log emitted for this case.
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=true&api-version=2026-03-26 URL=/entries?waitForCommit=true&api-version=2026-03-26 Status=201 TimeMs=185 ClientRequestId=ab-backup-wait-scrapi RequestId=c7e6aea0c0351ece
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=waitForCommit=true&api-version=2026-03-26 URL=/entries?waitForCommit=true&api-version=2026-03-26 Status=201 TxId=2.35 TimeMs=185 ClientRequestId=ab-backup-wait-scrapi RequestId=c7e6aea0c0351ece
+::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=true&api-version=2026-03-26 URL=/entries?waitForCommit=true&api-version=2026-03-26 Status=201 TimeMs=194 ClientRequestId=ab-backup-wait-scrapi RequestId=f37103dbc448da83
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query=waitForCommit=true&api-version=2026-03-26 URL=/entries?waitForCommit=true&api-version=2026-03-26 Status=201 TxId=2.36 TimeMs=194 ClientRequestId=ab-backup-wait-scrapi RequestId=f37103dbc448da83
 ```
 
 
@@ -701,7 +701,7 @@ No application request log emitted for this case.
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=true&api-version=2026-03-26 URL=/entries?waitForCommit=true&api-version=2026-03-26 Status=307 TimeMs=1 ClientRequestId=ab-backup-wait-scrapi RequestId=528aeb4f34248e90
+::END:: Stage=MAIN Verb=POST Path=/entries Query=waitForCommit=true&api-version=2026-03-26 URL=/entries?waitForCommit=true&api-version=2026-03-26 Status=307 TimeMs=1 ClientRequestId=ab-backup-wait-scrapi RequestId=cb474cf20757cd7
 ```
 
 
@@ -717,8 +717,8 @@ No application request log emitted for this case.
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=202 TimeMs=1 ClientRequestId=ab-concurrent-0 RequestId=9a368d9fe1b99707
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=202 TxId=2.37 TimeMs=1 ClientRequestId=ab-concurrent-0 RequestId=9a368d9fe1b99707
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=202 TimeMs=1 ClientRequestId=ab-concurrent-0 RequestId=445206a273a7f240
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=202 TxId=2.38 TimeMs=1 ClientRequestId=ab-concurrent-0 RequestId=445206a273a7f240
 ```
 
 
@@ -734,8 +734,8 @@ No application request log emitted for this case.
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=202 TimeMs=1 ClientRequestId=ab-concurrent-0 RequestId=e7ee26b309bb8960
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=202 TxId=2.38 TimeMs=1 ClientRequestId=ab-concurrent-0 RequestId=e7ee26b309bb8960
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=202 TimeMs=1 ClientRequestId=ab-concurrent-0 RequestId=2084d7a3b352e0fe
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=202 TxId=2.40 TimeMs=1 ClientRequestId=ab-concurrent-0 RequestId=2084d7a3b352e0fe
 ```
 
 
@@ -744,13 +744,13 @@ No application request log emitted for this case.
 **Main**
 
 ```text
-::START:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries ClientRequestId=ab-handler-exception RequestId=74d11b4d17642bc
+::START:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries ClientRequestId=ab-handler-exception RequestId=5327a9ddfad0153
 ```
 
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=500 TimeMs=1 ClientRequestId=ab-handler-exception RequestId=51ef482a479c7ff3
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=500 TimeMs=1 ClientRequestId=ab-handler-exception RequestId=b37ca7645096159d
 ```
 
 
@@ -759,13 +759,13 @@ No application request log emitted for this case.
 **Main**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=200 TimeMs=1 ClientRequestId=ab-framework-override RequestId=efb2884559964352
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=200 TimeMs=1 ClientRequestId=ab-framework-override RequestId=ffe66eef1e48d43a
 ```
 
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=500 TimeMs=1 ClientRequestId=ab-framework-override RequestId=3cca56a6ab4bc959
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=500 TimeMs=1 ClientRequestId=ab-framework-override RequestId=2ab397d8e4186aae
 ```
 
 
@@ -774,15 +774,15 @@ No application request log emitted for this case.
 **Main**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=200 TimeMs=1 ClientRequestId=ab-retry-exhaustion RequestId=a144275810c10ed7
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=200 TimeMs=1 ClientRequestId=ab-retry-exhaustion RequestId=15301002da3bc4a8
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=200 TimeMs=1 ClientRequestId=ab-retry-exhaustion RequestId=8e260a6addc87320
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=200 TimeMs=1 ClientRequestId=ab-retry-exhaustion RequestId=b95cb4d92592ae8
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=200 TimeMs=1 ClientRequestId=ab-retry-exhaustion RequestId=ba18ef6d30a3e866
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=200 TimeMs=1 ClientRequestId=ab-retry-exhaustion RequestId=c385c39e5317e3d7
 ```
 
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=503 TimeMs=1 ClientRequestId=ab-retry-exhaustion RequestId=ed62fe38dbc20158
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=503 TimeMs=1 ClientRequestId=ab-retry-exhaustion RequestId=c268f777d919c2ac
 ```
 
 
@@ -791,16 +791,16 @@ No application request log emitted for this case.
 **Main**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=400 Code=DiscardedAttempt TimeMs=1 ClientRequestId=ab-retry-success-error-reset RequestId=577d0ac0911dddf2
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=200 Code=DiscardedAttempt TimeMs=1 ClientRequestId=ab-retry-success-error-reset RequestId=cde02bc3854d29e8
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=202 Code=DiscardedAttempt TxId=2.3 TimeMs=2 ClientRequestId=ab-retry-success-error-reset RequestId=cde02bc3854d29e8
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=400 Code=DiscardedAttempt TimeMs=1 ClientRequestId=ab-retry-success-error-reset RequestId=2a39884f1a20a887
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=200 Code=DiscardedAttempt TimeMs=1 ClientRequestId=ab-retry-success-error-reset RequestId=c1c6c12b4807e0ad
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=202 Code=DiscardedAttempt TxId=2.3 TimeMs=2 ClientRequestId=ab-retry-success-error-reset RequestId=c1c6c12b4807e0ad
 ```
 
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=202 TimeMs=1 ClientRequestId=ab-retry-success-error-reset RequestId=1868cf98bc58828d
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=202 TxId=2.3 TimeMs=1 ClientRequestId=ab-retry-success-error-reset RequestId=1868cf98bc58828d
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=202 TimeMs=1 ClientRequestId=ab-retry-success-error-reset RequestId=ff421899496afe89
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=202 TxId=2.3 TimeMs=1 ClientRequestId=ab-retry-success-error-reset RequestId=ff421899496afe89
 ```
 
 
@@ -809,14 +809,14 @@ No application request log emitted for this case.
 **Main**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=200 TimeMs=1 ClientRequestId=ab-local-commit-exception RequestId=6538be37253ec8b5
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=200 TimeMs=1 ClientRequestId=ab-local-commit-exception RequestId=4689160175336eb6
 ```
 
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=500 TimeMs=1 ClientRequestId=ab-local-commit-exception RequestId=38eaaf1e8d60d03f
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=500 TxId=2.3 TimeMs=1 ClientRequestId=ab-local-commit-exception RequestId=38eaaf1e8d60d03f
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=500 TimeMs=1 ClientRequestId=ab-local-commit-exception RequestId=bc7b6d70a1589fdc
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=500 TxId=2.3 TimeMs=1 ClientRequestId=ab-local-commit-exception RequestId=bc7b6d70a1589fdc
 ```
 
 
@@ -825,15 +825,15 @@ No application request log emitted for this case.
 **Main**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=200 TimeMs=1 ClientRequestId=ab-consensus-success RequestId=8e01da88b743b8d
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=202 TxId=2.3 TimeMs=2 ClientRequestId=ab-consensus-success RequestId=8e01da88b743b8d
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=200 TimeMs=1 ClientRequestId=ab-consensus-success RequestId=bc945f8f26883574
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=202 TxId=2.3 TimeMs=2 ClientRequestId=ab-consensus-success RequestId=bc945f8f26883574
 ```
 
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=201 TimeMs=1 ClientRequestId=ab-consensus-success RequestId=f8062cf12cebee5f
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=201 TxId=2.3 TimeMs=1 ClientRequestId=ab-consensus-success RequestId=f8062cf12cebee5f
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=201 TimeMs=1 ClientRequestId=ab-consensus-success RequestId=cdca8978dfba5836
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=201 TxId=2.3 TimeMs=1 ClientRequestId=ab-consensus-success RequestId=cdca8978dfba5836
 ```
 
 
@@ -842,16 +842,16 @@ No application request log emitted for this case.
 **Main**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=200 TimeMs=1 ClientRequestId=ab-consensus-exception RequestId=1888f67ebd90f128
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=202 TxId=2.3 TimeMs=2 ClientRequestId=ab-consensus-exception RequestId=1888f67ebd90f128
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=200 TimeMs=1 ClientRequestId=ab-consensus-exception RequestId=fd2ea487e65b596
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=202 TxId=2.3 TimeMs=2 ClientRequestId=ab-consensus-exception RequestId=fd2ea487e65b596
 ```
 
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=500 Code=InternalError TimeMs=1 ClientRequestId=ab-consensus-exception RequestId=b0a580734e15bad6
-::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=500 Code=InternalError TxId=2.3 TimeMs=1 ClientRequestId=ab-consensus-exception RequestId=b0a580734e15bad6
-Consensus callback failed: injected consensus failure ClientRequestId=ab-consensus-exception RequestId=b0a580734e15bad6
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=500 Code=InternalError TimeMs=1 ClientRequestId=ab-consensus-exception RequestId=5d89827b6c392601
+::END:: Stage=POSTCOMMIT Verb=POST Path=/entries Query= URL=/entries Status=500 Code=InternalError TxId=2.3 TimeMs=1 ClientRequestId=ab-consensus-exception RequestId=5d89827b6c392601
+Consensus callback failed: injected consensus failure ClientRequestId=ab-consensus-exception RequestId=5d89827b6c392601
 ```
 
 
@@ -860,14 +860,14 @@ Consensus callback failed: injected consensus failure ClientRequestId=ab-consens
 **Main**
 
 ```text
-::END:: Stage=MAIN Code=InternalError get_time failed while recording start time: InternalError ClientRequestId=ab-clock-failure RequestId=f27425e341ec2b1e
+::END:: Stage=MAIN Code=InternalError get_time failed while recording start time: InternalError ClientRequestId=ab-clock-failure RequestId=c39695569b3087c5
 ```
 
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=403 TimeMs=-1 ClientRequestId=ab-clock-failure RequestId=d6148d3253282894
-Request duration unavailable: get_time=InternalError ClientRequestId=ab-clock-failure RequestId=d6148d3253282894
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=403 TimeMs=-1 ClientRequestId=ab-clock-failure RequestId=182d7653a3c383d3
+Request duration unavailable: get_time=InternalError ClientRequestId=ab-clock-failure RequestId=182d7653a3c383d3
 ```
 
 
@@ -882,7 +882,7 @@ DispatchFailedEvent: /entries 400
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=400 TimeMs=0 ClientRequestId=ab-lookup-final-400 RequestId=c33339ed53cce66b
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=400 TimeMs=0 ClientRequestId=ab-lookup-final-400 RequestId=1eb2166635289a37
 ```
 
 
@@ -897,7 +897,7 @@ DispatchFailedEvent: /entries 500
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=500 TimeMs=0 ClientRequestId=ab-lookup-final-500 RequestId=c074327f6b954a52
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=500 TimeMs=0 ClientRequestId=ab-lookup-final-500 RequestId=46796e142a1608f0
 ```
 
 
@@ -912,7 +912,7 @@ DispatchFailedEvent: /entries 404
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=404 TimeMs=0 ClientRequestId=ab-lookup-retry RequestId=843ea73483396431
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=404 TimeMs=0 ClientRequestId=ab-lookup-retry RequestId=926d9fe1bf85fd31
 ```
 
 
@@ -927,7 +927,7 @@ DispatchFailedEvent: /entries 500
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=500 TimeMs=1 ClientRequestId=ab-allowed-verb-lookup-exception RequestId=8a8d235190aa2c2a
+::END:: Stage=MAIN Verb=POST Path=/entries Query= URL=/entries Status=500 TimeMs=1 ClientRequestId=ab-allowed-verb-lookup-exception RequestId=1df365074191b779
 ```
 
 
@@ -969,7 +969,7 @@ No application request log emitted for this case.
 **PR**
 
 ```text
-::END:: Stage=MAIN Verb=POST Path=/unwrapped Query= URL=/unwrapped Status=403 TimeMs=1 ClientRequestId=ab-unwrapped-endpoint RequestId=5aa5cb89b429eec0
+::END:: Stage=MAIN Verb=POST Path=/unwrapped Query= URL=/unwrapped Status=403 TimeMs=1 ClientRequestId=ab-unwrapped-endpoint RequestId=77e2d9774eb67bfc
 ```
 
 
@@ -1018,10 +1018,11 @@ No request log scope for consensus callback; skipping request tracing
 
 ## Validation and remaining boundaries
 
-- Main: 36 native tests passed. Repaired PR: 55 native tests and 58 functional tests passed, including all 19 logging tests plus authentication, historical receipt retrieval and SCRAPI registration.
+- Main: 36 native tests passed. PR: 56 native tests passed with CI's Clang 18 tidy policy; 47 live logging/authentication tests passed on the final build, and 58 logging/authentication/historical/SCRAPI tests on the earlier code commit.
 - Clang 18 formatting, all 61 Python files' typing/Black/isort checks, version pins, copyright notices, changelog validation and diff hygiene passed locally.
 - The original CI failure was Clang 18 rejecting two GMock rvalue-reference spacings. The repair also updates tests for removed built-in application endpoints, records release 0.22.0 in the changelog and aligns lookup failure handling with current CCF.
-- The full CI build subsequently exposed clang-tidy warnings in the new native tests. A test-only follow-up uses named HTTP statuses, explicit optional guards, a moved callback and `[[nodiscard]]`; narrow annotations retain intentionally exposed mock/fixture state. CI's exact Clang 18 tidy configuration and all 55 native tests pass locally.
+- The full CI build exposed clang-tidy warnings in the new native tests; they were fixed with named HTTP statuses, explicit optional guards, a moved callback and narrowly scoped annotations for intentionally exposed test state.
+- Merge-safety review: request-completion hooks run after CCF's per-request error boundary, so a telemetry exception there could have replaced a committed response with a 500 and closed the session. Completion now catches and logs such failures. The existing INFO authentication audit record (retained deliberately by #436) is restored unchanged alongside the new END.
 - The PR was already mergeable with main incorporated by its existing merge commit; no conflicting files required another merge. Repairs were pushed without force or history rewriting.
 - Native consensus-exception handling (CBOR 500) and clock-failure handling (preserving the handler result) intentionally change exceptional response behavior; the matched live probes did not trigger those faults.
 - Transport/parser/size rejection before application lookup and asynchronous forwarding timeout remain CCF-only diagnostics, with no invented application END/request ID. Node/governance registries remain outside SCITT's application registry.
@@ -1031,6 +1032,6 @@ No request log scope for consensus callback; skipping request tracing
 | Executable | SHA-256 |
 | --- | --- |
 | main cchost | `3dadc2e1a4be22b27c03807dbf8fde67702d81d8921e0c678f61c138a91678a0` |
-| pr cchost | `76133db57e837c1512b74c6d62ca999e50ad048f9b19683b678002715c31dd70` |
+| pr cchost | `7aed9b5ef24d28998e0275b730e8ae07f2ab5c56e76d88915bf1171daae88e46` |
 
 Raw per-case JSON, complete retained node logs and the three replay drivers (`compare.py`, `network_compare.py`, `native_probe.py`) are retained in the task's local `files/pr517-comparison/` evidence directory. Only synthetic request metadata/log payloads are reproduced here; generated runtime keys are not published.
