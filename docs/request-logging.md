@@ -17,7 +17,7 @@ The implementation follows [TPAL PR 551](https://github.com/microsoft/TPAL/pull/
 | Case | SCITT completion |
 | --- | --- |
 | Wrapped success or application error | START and final MAIN END; POSTCOMMIT END if locally committed |
-| Missing, invalid, untrusted, or claim-rejected JWT | MAIN END with 401 and the existing `Code=InvalidAuthenticationInfo`; correlated reason at DEBUG, no duplicate INFO denial |
+| Missing, invalid, untrusted, or claim-rejected JWT | Existing INFO audit (`ClientRequestId`, `Verb`, `URL`, `Status=401`, `Code`, `Reason`) is retained; MAIN END adds the correlated 401 and existing `Code=InvalidAuthenticationInfo` |
 | Unknown route, unsupported verb, OPTIONS | MAIN END only, with 404, 405, or 204 |
 | Unwrapped CCF endpoint in the application registry | MAIN END without START; POSTCOMMIT if its hook runs |
 | Handler/framework exception or framework status override | END uses CCF's final status; request-ID headers are restored if CCF cleared them |
@@ -35,7 +35,9 @@ The implementation follows [TPAL PR 551](https://github.com/microsoft/TPAL/pull/
 The last row intentionally adopts TPAL's response-behavior change, not merely
 its logging. SCITT retains its existing CBOR error format. Timing failures are
 diagnosed without replacing the application's response; unavailable durations
-use `TimeMs=-1`.
+use `TimeMs=-1`. Completion runs after CCF's request error boundary, so any
+failure to restore response IDs or emit END is logged as a FAIL diagnostic and
+cannot replace a final, possibly committed, response or close the session.
 
 Request state belongs to the RPC, not the worker thread. A weak thread-local
 bridge associates CCF's synchronous registry events with that RPC; asynchronous

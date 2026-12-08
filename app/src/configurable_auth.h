@@ -132,12 +132,11 @@ namespace scitt
     {
       if (const auto scope = get_request_scope(*ctx))
       {
-        const ScopedTracingContext correlation(scope);
         scope->error_code = ccf::errors::InvalidAuthenticationInfo;
-        SCITT_DEBUG("JWT authentication failed: {}", error_reason);
-        return;
       }
 
+      // Retain the existing INFO audit record; the final END adds correlated
+      // status and Code. Reason is last, so spaces stay readable.
       CCF_APP_INFO(
         "ClientRequestId={} Verb={} URL={} Status=401 "
         "Code=InvalidAuthenticationInfo Reason={}",
@@ -146,7 +145,7 @@ namespace scitt
           MAX_LOGGED_CLIENT_ID),
         ctx->get_request_verb().c_str(),
         escape_log_field(ctx->get_request_url(), MAX_LOGGED_URL),
-        escape_log_field(error_reason, MAX_LOGGED_QUERY));
+        escape_log_field(error_reason, MAX_LOGGED_QUERY, false));
     }
   };
 

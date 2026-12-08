@@ -208,10 +208,16 @@ class TestRequestLogging:
             request_logs = wait_for_request_logs(
                 cchost, headers[CLIENT_REQUEST_ID_HEADER]
             )
+            audits = [entry for entry in request_logs if " Reason=" in entry["msg"]]
+            assert len(audits) == 1, request_logs
+            assert audits[0]["level"].upper() == "INFO"
+            assert (
+                "Status=401 Code=InvalidAuthenticationInfo Reason=" in audits[0]["msg"]
+            )
+            request_logs = [entry for entry in request_logs if entry not in audits]
             assert_completion(response, request_logs, started=False)
             ends = [entry for entry in request_logs if "::END::" in entry["msg"]]
             assert "Code=InvalidAuthenticationInfo " in ends[0]["msg"]
-            assert not any("Reason=" in entry["msg"] for entry in request_logs)
         finally:
             configure_service({})
 

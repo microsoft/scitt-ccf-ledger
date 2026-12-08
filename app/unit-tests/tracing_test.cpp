@@ -440,7 +440,7 @@ namespace
   TEST_F(TracingTest, AuthenticationFailureUsesExistingCodeField)
   {
     begin();
-    std::string reason = "Missing claim aud";
+    std::string reason = "Missing claim aud\nforged";
     ConfigurableJwtAuthnPolicy::log_auth_error(rpc, reason);
     completed(HTTP_STATUS_UNAUTHORIZED);
     EXPECT_TRUE(logs->matching("::START::").empty());
@@ -448,9 +448,32 @@ namespace
     ASSERT_EQ(ends.size(), 1);
     EXPECT_THAT(
       ends[0], HasSubstr("Status=401 Code=InvalidAuthenticationInfo"));
+    const auto audits = logs->matching("Reason=");
+    ASSERT_EQ(audits.size(), 1);
+    EXPECT_THAT(
+      audits[0],
+      HasSubstr("ClientRequestId=client-7 Verb=POST "
+                "URL=/entries?waitForCommit=true Status=401 "
+                "Code=InvalidAuthenticationInfo "
+                "Reason=Missing claim aud%0Aforged"));
+  }
+
+  TEST_F(TracingTest, CompletionTelemetryFailureDoesNotEscape)
+  {
+    AppData incomplete;
+    EXPECT_NO_THROW(incomplete.complete(HTTP_STATUS_CREATED));
+    EXPECT_TRUE(incomplete.completion_logged);
+
+    AppData failing;
+    failing.restore_response_headers = []() {
+      throw std::runtime_error("header restore failure");
+    };
+    EXPECT_NO_THROW(failing.complete(HTTP_STATUS_CREATED));
+    EXPECT_NO_THROW(failing.complete(HTTP_STATUS_CREATED));
     EXPECT_EQ(
-      logs->matching("JWT authentication failed: Missing claim aud").size(), 1);
-    EXPECT_TRUE(logs->matching("Reason=").empty());
+      logs->matching("Request completion logging failed: header restore")
+        .size(),
+      1);
   }
 
   TEST_F(TracingTest, UnwrappedEndpointStillCompletes)
@@ -643,6 +666,9 @@ namespace
       escape_log_field("/myfn:execute?q=a%20b", 128), "/myfn:execute?q=a%20b");
     EXPECT_EQ(
       escape_log_field("a b\r\n\t\x7f\xff", 128), "a%20b%0D%0A%09%7F%FF");
+    EXPECT_EQ(
+      escape_log_field("bad\nreason with spaces", 128, false),
+      "bad%0Areason with spaces");
     EXPECT_EQ(
       escape_log_field(std::string(100, '\n'), 19), "%0A...[truncated]");
     EXPECT_EQ(escape_log_field("abc", 0), "");

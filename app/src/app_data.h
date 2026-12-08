@@ -2,8 +2,10 @@
 // Licensed under the MIT License.
 
 #pragma once
+#include <ccf/ds/logger.h>
 #include <ccf/rpc_context.h>
 #include <ccf/tx_id.h>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -62,11 +64,27 @@ namespace scitt
 
     void complete(int status)
     {
-      if (!completion_logged)
+      if (completion_logged)
       {
-        restore_response_headers();
-        emit_end(*this, status);
-        completion_logged = true;
+        return;
+      }
+      completion_logged = true;
+      // Completion runs outside CCF's request error boundary. Telemetry must
+      // not replace an already final, possibly committed, response.
+      try
+      {
+        if (restore_response_headers)
+        {
+          restore_response_headers();
+        }
+        if (emit_end)
+        {
+          emit_end(*this, status);
+        }
+      }
+      catch (const std::exception& error)
+      {
+        CCF_APP_FAIL("Request completion logging failed: {}", error.what());
       }
     }
   };

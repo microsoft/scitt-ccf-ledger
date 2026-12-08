@@ -29,7 +29,8 @@ namespace scitt
   inline constexpr size_t MAX_LOGGED_URL = 2048;
   inline constexpr size_t MAX_LOGGED_CLIENT_ID = 128;
 
-  inline std::string escape_log_field(std::string_view value, size_t max_length)
+  inline std::string escape_log_field(
+    std::string_view value, size_t max_length, bool escape_spaces = true)
   {
     constexpr char hex[] = "0123456789ABCDEF";
     constexpr std::string_view truncation_marker = "...[truncated]";
@@ -43,7 +44,8 @@ namespace scitt
       const auto byte = static_cast<unsigned char>(character);
       // Whitespace separates SCITT's key=value fields. Escape it in values,
       // along with control/non-ASCII bytes, without re-encoding URL escapes.
-      const bool escaped = byte <= 32 || byte >= 127;
+      const bool escaped =
+        byte < 32 || byte >= 127 || (byte == 32 && escape_spaces);
       const size_t encoded_length = escaped ? 3 : 1;
       if (encoded_length > max_length - result.size())
       {
