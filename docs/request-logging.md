@@ -60,7 +60,3 @@ redaction and decoded `contentsBytes` have no SCITT equivalent and are not added
 Regression coverage is in `app/unit-tests/tracing_test.cpp` and
 `test/test_tracing.py`; both are included in the existing native/functional test
 suites.
-
-The [main-versus-PR comparison](request-logging-comparison.md) contains measured
-HTTP/log differences and representative captured lines for the live and
-explicitly injected failure cases.
