@@ -5,7 +5,7 @@ Measured on 2026-12-08 after repairing PR #517. All log payloads below are captu
 ## Versions and method
 
 - Main: `cba68ae587b31df01f22d39383908efa263a7cf2`.
-- Repaired PR code: `405f503d3419c6b838a9b19fd56beef958a3671e` (`feat/tpal-request-logging`). The report-only follow-up does not change executable code.
+- Repaired PR code: `405f503d3419c6b838a9b19fd56beef958a3671e` (`feat/tpal-request-logging`). Later follow-ups change only documentation and native-test lint compatibility; the measured production logging implementation is identical.
 - Both executables were built from these exact commits with CCF 7.0.30, Clang 18.1.8, Ninja and Debug configuration, using the same dependency source cache and Azure Linux runtime.
 - Official CCF RPM SHA-256: `3d66b2d63fef33a49559c15b77f311f8fa5675c3e320cad6260256b0360eeebb`.
 - Each side ran a fresh single-node ledger and fresh three-node forwarding and redirect networks. The three-node runs used four worker threads and identical constitutions, policy and authentication settings.
@@ -1021,6 +1021,7 @@ No request log scope for consensus callback; skipping request tracing
 - Main: 36 native tests passed. Repaired PR: 55 native tests and 58 functional tests passed, including all 19 logging tests plus authentication, historical receipt retrieval and SCRAPI registration.
 - Clang 18 formatting, all 61 Python files' typing/Black/isort checks, version pins, copyright notices, changelog validation and diff hygiene passed locally.
 - The original CI failure was Clang 18 rejecting two GMock rvalue-reference spacings. The repair also updates tests for removed built-in application endpoints, records release 0.22.0 in the changelog and aligns lookup failure handling with current CCF.
+- The full CI build subsequently exposed clang-tidy warnings in the new native tests. A test-only follow-up uses named HTTP statuses, explicit optional guards, a moved callback and `[[nodiscard]]`; narrow annotations retain intentionally exposed mock/fixture state. CI's exact Clang 18 tidy configuration and all 55 native tests pass locally.
 - The PR was already mergeable with main incorporated by its existing merge commit; no conflicting files required another merge. Repairs were pushed without force or history rewriting.
 - Native consensus-exception handling (CBOR 500) and clock-failure handling (preserving the handler result) intentionally change exceptional response behavior; the matched live probes did not trigger those faults.
 - Transport/parser/size rejection before application lookup and asynchronous forwarding timeout remain CCF-only diagnostics, with no invented application END/request ID. Node/governance registries remain outside SCITT's application registry.

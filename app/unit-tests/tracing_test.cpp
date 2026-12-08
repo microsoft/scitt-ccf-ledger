@@ -14,9 +14,13 @@ namespace
   using namespace scitt;
   using namespace testing;
 
+  constexpr auto NANOSECONDS_PER_MILLISECOND = 1000000L;
+
   class MockRpcContext : public ccf::RpcContext
   {
   public:
+    // Mutable test state supports direct RPC fault injection and observation.
+    // NOLINTBEGIN(misc-non-private-member-variables-in-classes)
     std::shared_ptr<void> user_data;
     ccf::http::HeaderMap request_headers;
     ccf::http::HeaderMap response_headers;
@@ -29,6 +33,7 @@ namespace
     std::vector<uint8_t> body;
     std::shared_ptr<ccf::SessionContext> session =
       std::make_shared<ccf::SessionContext>(0, std::vector<uint8_t>{});
+    // NOLINTEND(misc-non-private-member-variables-in-classes)
 
     void set_user_data(std::shared_ptr<void> data) override
     {
@@ -166,14 +171,15 @@ namespace
   class CapturedLogs : public ccf::logger::AbstractLogger
   {
   public:
-    std::vector<std::string> entries;
+    std::vector<std::string>
+      entries; // NOLINT(misc-non-private-member-variables-in-classes)
 
     void write(const ccf::logger::LogLine& line) override
     {
       entries.push_back(line.msg);
     }
 
-    std::vector<std::string> matching(std::string_view text) const
+    [[nodiscard]] std::vector<std::string> matching(std::string_view text) const
     {
       std::vector<std::string> result;
       for (const auto& entry : entries)
@@ -190,6 +196,7 @@ namespace
   class TracingTest : public Test
   {
   protected:
+    // NOLINTBEGIN(misc-non-private-member-variables-in-classes)
     ccf::LoggerLevel previous_level = ccf::logger::config::level();
     CapturedLogs* logs = nullptr;
     std::shared_ptr<NiceMock<MockRpcContext>> rpc =
@@ -200,9 +207,11 @@ namespace
     TracingEndpointRegistry registry{node};
     size_t clock_ticks = 0;
     GetHostTime get_time = [this](timespec& time) {
-      time = {1, static_cast<long>(clock_ticks++ * 1000000)};
+      time = {
+        1, static_cast<long>(clock_ticks++) * NANOSECONDS_PER_MILLISECOND};
       return ccf::ApiResult::OK;
     };
+    // NOLINTEND(misc-non-private-member-variables-in-classes)
 
     void SetUp() override
     {
@@ -237,7 +246,10 @@ namespace
     {
       auto endpoint =
         std::make_shared<ccf::endpoints::Endpoint>(registry.make_endpoint(
-          "/entries", HTTP_POST, tracing_adapter_first(fn, "/entries"), {}));
+          "/entries",
+          HTTP_POST,
+          tracing_adapter_first(std::move(fn), "/entries"),
+          {}));
       registry.execute_endpoint(endpoint, ctx);
     }
 
@@ -253,6 +265,10 @@ namespace
   {
     const auto scope = begin();
     const auto id = scope->request_id;
+    if (!id.has_value())
+    {
+      FAIL() << "Missing request ID";
+    }
     for (int attempt = 0; attempt < 3; ++attempt)
     {
       EXPECT_EQ(begin(), scope);
@@ -266,8 +282,8 @@ namespace
     EXPECT_EQ(clock_ticks, 1);
     scope->error_code.reset();
     rpc->clear_response_headers();
-    rpc->status = 500;
-    completed(500);
+    rpc->status = HTTP_STATUS_INTERNAL_SERVER_ERROR;
+    completed(HTTP_STATUS_INTERNAL_SERVER_ERROR);
     EXPECT_EQ(logs->matching("::START::").size(), 1);
     const auto ends = logs->matching("::END:: Stage=MAIN");
     ASSERT_EQ(ends.size(), 1);
@@ -279,7 +295,7 @@ namespace
       "client-7");
     EXPECT_FALSE(get_request_scope());
     EXPECT_FALSE(request_id);
-    scope->complete(200);
+    scope->complete(HTTP_STATUS_OK);
     EXPECT_EQ(logs->matching("::END:: Stage=MAIN").size(), 1);
   }
 
@@ -294,7 +310,7 @@ namespace
     EXPECT_FALSE(scope->tx_id);
     EXPECT_FALSE(scope->awaiting_consensus);
     EXPECT_FALSE(scope->consensus_callback_registered);
-    completed(503);
+    completed(HTTP_STATUS_SERVICE_UNAVAILABLE);
     EXPECT_EQ(logs->matching("::END:: Stage=MAIN").size(), 1);
   }
 
@@ -307,15 +323,18 @@ namespace
     EXPECT_FALSE(request_id);
     EXPECT_TRUE(logs->matching("::END::").empty());
     rpc->clear_response_headers();
-    rpc->status = 400;
-    completed(400);
+    rpc->status = HTTP_STATUS_BAD_REQUEST;
+    completed(HTTP_STATUS_BAD_REQUEST);
     EXPECT_EQ(logs->matching("::START::").size(), 1);
     const auto ends = logs->matching("::END:: Stage=MAIN");
     ASSERT_EQ(ends.size(), 1);
     EXPECT_THAT(ends[0], HasSubstr("Status=400"));
-    EXPECT_EQ(
-      rpc->response_headers.at(std::string(REQUEST_ID_HEADER)),
-      *scope->request_id);
+    const auto id = scope->request_id;
+    if (!id.has_value())
+    {
+      FAIL() << "Missing request ID";
+    }
+    EXPECT_EQ(rpc->response_headers.at(std::string(REQUEST_ID_HEADER)), *id);
   }
 
   TEST_F(TracingTest, ConsensusCompletionUsesFinalStatusAndRetainsStages)
@@ -325,11 +344,11 @@ namespace
       set_logged_consensus_committed_function(*rpc, [&](auto& info) {
         EXPECT_EQ(request_id, scope->request_id);
         info.rpc_ctx->clear_response_headers();
-        info.rpc_ctx->set_response_status(503);
+        info.rpc_ctx->set_response_status(HTTP_STATUS_SERVICE_UNAVAILABLE);
       });
     });
     scope->locally_committed({2, 3}, false);
-    completed(200);
+    completed(HTTP_STATUS_OK);
     EXPECT_TRUE(logs->matching("::END::").empty());
     EXPECT_FALSE(get_request_scope());
     auto other = std::make_shared<AppData>();
@@ -344,14 +363,17 @@ namespace
     EXPECT_THAT(ends[0], HasSubstr("Stage=MAIN"));
     EXPECT_THAT(ends[1], HasSubstr("Stage=POSTCOMMIT"));
     EXPECT_THAT(ends[1], HasSubstr("TxId=2.3"));
+    const auto id = scope->request_id;
+    if (!id.has_value())
+    {
+      FAIL() << "Missing request ID";
+    }
     for (const auto& end : ends)
     {
       EXPECT_THAT(end, HasSubstr("Status=503"));
-      EXPECT_THAT(end, HasSubstr("RequestId=" + *scope->request_id));
+      EXPECT_THAT(end, HasSubstr("RequestId=" + *id));
     }
-    EXPECT_EQ(
-      rpc->response_headers.at(std::string(REQUEST_ID_HEADER)),
-      *scope->request_id);
+    EXPECT_EQ(rpc->response_headers.at(std::string(REQUEST_ID_HEADER)), *id);
   }
 
   TEST_F(TracingTest, ConsensusExceptionBecomesCorrelatedInternalError)
@@ -362,7 +384,7 @@ namespace
         *rpc, [](auto&) { throw std::runtime_error("callback failure"); });
     });
     scope->locally_committed({2, 3}, false);
-    completed(200);
+    completed(HTTP_STATUS_OK);
     ccf::endpoints::CommittedTxInfo info{};
     info.rpc_ctx = rpc;
     rpc->callback(info);
@@ -385,7 +407,7 @@ namespace
         *rpc, [](auto&) { FAIL() << "Forwarded callback must not run"; });
     });
     scope->locally_committed({2, 3}, true);
-    completed(200);
+    completed(HTTP_STATUS_OK);
     EXPECT_TRUE(scope->completion_logged);
     EXPECT_EQ(logs->matching("::END:: Stage=MAIN").size(), 1);
   }
@@ -393,7 +415,7 @@ namespace
   TEST_F(TracingTest, PendingForwardingHasNoFollowerCompletion)
   {
     const auto scope = begin();
-    completed(200);
+    completed(HTTP_STATUS_OK);
     EXPECT_FALSE(scope->completion_logged);
     EXPECT_TRUE(logs->matching("::END::").empty());
     EXPECT_FALSE(get_request_scope());
@@ -420,7 +442,7 @@ namespace
     begin();
     std::string reason = "Missing claim aud";
     ConfigurableJwtAuthnPolicy::log_auth_error(rpc, reason);
-    completed(401);
+    completed(HTTP_STATUS_UNAUTHORIZED);
     EXPECT_TRUE(logs->matching("::START::").empty());
     const auto ends = logs->matching("::END:: Stage=MAIN");
     ASSERT_EQ(ends.size(), 1);
@@ -437,7 +459,7 @@ namespace
     auto endpoint = std::make_shared<ccf::endpoints::Endpoint>(
       registry.make_endpoint("/unwrapped", HTTP_POST, [](auto&) {}, {}));
     registry.execute_endpoint(endpoint, ctx);
-    completed(403);
+    completed(HTTP_STATUS_FORBIDDEN);
     EXPECT_TRUE(scope->completion_logged);
     EXPECT_TRUE(logs->matching("::START::").empty());
     EXPECT_EQ(logs->matching("::END:: Stage=MAIN").size(), 1);
@@ -457,15 +479,16 @@ namespace
       std::runtime_error);
     EXPECT_TRUE(logs->matching("::END::").empty());
     rpc->clear_response_headers();
-    completed(500);
+    completed(HTTP_STATUS_INTERNAL_SERVER_ERROR);
     EXPECT_TRUE(scope->completion_logged);
     EXPECT_EQ(logs->matching("Status=500").size(), 2);
   }
 
   TEST_F(TracingTest, UnscopedEventsDoNotInventCorrelation)
   {
-    registry.handle_event_dispatch_failed({"/bad\npath", 503});
-    completed(500);
+    registry.handle_event_dispatch_failed(
+      {"/bad\npath", HTTP_STATUS_SERVICE_UNAVAILABLE});
+    completed(HTTP_STATUS_INTERNAL_SERVER_ERROR);
     EXPECT_EQ(logs->matching("DispatchFailedEvent: /bad%0Apath 503").size(), 1);
     EXPECT_EQ(
       logs->matching("RequestCompletedEvent: status=500, scope=unavailable")
@@ -499,7 +522,7 @@ namespace
         set_logged_consensus_committed_function(*rpc, [&](auto&) {
           ++calls;
           EXPECT_FALSE(request_id);
-          rpc->status = 201;
+          rpc->status = HTTP_STATUS_CREATED;
         });
       });
       ccf::endpoints::CommittedTxInfo info{};
@@ -533,7 +556,8 @@ namespace
     EXPECT_TRUE(get_request_scope());
     EXPECT_TRUE(logs->matching("::END::").empty());
     rpc->clear_response_headers();
-    registry.handle_event_dispatch_failed({"/entries", 400});
+    registry.handle_event_dispatch_failed(
+      {"/entries", HTTP_STATUS_BAD_REQUEST});
     EXPECT_FALSE(get_request_scope());
     ASSERT_EQ(logs->matching("::END:: Stage=MAIN").size(), 1);
     EXPECT_THAT(
@@ -549,7 +573,8 @@ namespace
     EXPECT_THROW(registry.get_allowed_verbs(tx, *rpc), std::runtime_error);
     EXPECT_TRUE(get_request_scope());
     EXPECT_TRUE(logs->matching("::END::").empty());
-    registry.handle_event_dispatch_failed({"/entries", 500});
+    registry.handle_event_dispatch_failed(
+      {"/entries", HTTP_STATUS_INTERNAL_SERVER_ERROR});
     EXPECT_FALSE(get_request_scope());
     ASSERT_EQ(logs->matching("::END:: Stage=MAIN").size(), 1);
     EXPECT_THAT(
@@ -570,7 +595,7 @@ namespace
     registry.find_endpoint(tx, *rpc);
     EXPECT_EQ(get_request_scope(), scope);
     EXPECT_EQ(scope->request_id, id);
-    registry.handle_event_dispatch_failed({"/entries", 404});
+    registry.handle_event_dispatch_failed({"/entries", HTTP_STATUS_NOT_FOUND});
     EXPECT_EQ(logs->matching("::END:: Stage=MAIN").size(), 1);
     EXPECT_TRUE(logs->matching("Status=500").empty());
   }
@@ -580,8 +605,8 @@ namespace
     const auto scope = begin_request_tracing(
       *rpc, [](timespec&) { return ccf::ApiResult::InternalError; });
     run([](auto&) {});
-    rpc->status = 403;
-    completed(403);
+    rpc->status = HTTP_STATUS_FORBIDDEN;
+    completed(HTTP_STATUS_FORBIDDEN);
     EXPECT_TRUE(scope->completion_logged);
     EXPECT_EQ(rpc->status, 403);
     ASSERT_EQ(logs->matching("::END:: Stage=MAIN").size(), 1);
@@ -593,13 +618,14 @@ namespace
 
   TEST_F(TracingTest, LogMetadataIsBoundedButEchoedClientIdIsUnchanged)
   {
-    const std::string id = "client RequestId=forged\n" + std::string(200, 'a');
+    const std::string id =
+      "client RequestId=forged\n" + std::string(MAX_LOGGED_CLIENT_ID, 'a');
     rpc->request_headers[std::string(CLIENT_REQUEST_ID_HEADER)] = id;
-    rpc->query = std::string(1500, 'q');
+    rpc->query = std::string(MAX_LOGGED_QUERY + 1, 'q');
     rpc->url = rpc->path + "?" + rpc->query;
     begin();
     run([](auto&) {});
-    completed(400);
+    completed(HTTP_STATUS_BAD_REQUEST);
     EXPECT_EQ(
       rpc->response_headers.at(std::string(CLIENT_REQUEST_ID_HEADER)), id);
     const auto ends = logs->matching("::END:: Stage=MAIN");
