@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 ### Upgrade notes
+- CCF 7.0.31 requires `client_connection_timeout` to be at least `1ms`, even
+  with legacy node-to-node channels. The repository's node configurations omit
+  it and retain the `2s` default; node-to-node TLS remains opt-in.
+- Fluentd drop reports now use structured `key=value` fields and are limited
+  to one per `drop_report_interval` (default `1min`) per collector. Update
+  log-based alerts that expect the old `Dropped N trace events` message.
 - CCF 7.0.29 validates `accepted_endpoints` regular expressions at startup,
   including with `--check`; invalid patterns now prevent nodes from starting.
 - Deployments using CCF's experimental Fluentd exporter must rename
@@ -15,6 +21,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   `process_id` and `h_ts`. The log message's nested `h_ts` is unchanged.
 
 ### Changes
+- Update CCF to 7.0.31, including fencing local writes, signatures and snapshot
+  evidence against primary step-down, snapshot receipt rollback fixes, and
+  graceful handling of repeated shutdown signals.
 - Update CCF to 7.0.30, including QuickJS stack, execution-time and direct-eval
   fixes, faster committed ledger chunk lookups, and availability of chunks
   committed during recovery as soon as the recovered service opens.
