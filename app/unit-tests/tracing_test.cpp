@@ -337,7 +337,7 @@ namespace
     EXPECT_EQ(rpc->response_headers.at(std::string(REQUEST_ID_HEADER)), *id);
   }
 
-  TEST_F(TracingTest, ConsensusCompletionUsesFinalStatusAndRetainsStages)
+  TEST_F(TracingTest, ConsensusCompletionEmitsSingleFinalEnd)
   {
     const auto scope = begin();
     run([&](auto&) {
@@ -359,20 +359,15 @@ namespace
     rpc->callback(info);
     EXPECT_EQ(request_id, "another-request");
     const auto ends = logs->matching("::END::");
-    ASSERT_EQ(ends.size(), 2);
+    ASSERT_EQ(ends.size(), 1);
     EXPECT_THAT(ends[0], HasSubstr("Stage=MAIN"));
-    EXPECT_THAT(ends[1], HasSubstr("Stage=POSTCOMMIT"));
-    EXPECT_THAT(ends[1], HasSubstr("TxId=2.3"));
+    EXPECT_THAT(ends[0], HasSubstr("Status=503 TxId=2.3 TimeMs="));
     const auto id = scope->request_id;
     if (!id.has_value())
     {
       FAIL() << "Missing request ID";
     }
-    for (const auto& end : ends)
-    {
-      EXPECT_THAT(end, HasSubstr("Status=503"));
-      EXPECT_THAT(end, HasSubstr("RequestId=" + *id));
-    }
+    EXPECT_THAT(ends[0], HasSubstr("RequestId=" + *id));
     EXPECT_EQ(rpc->response_headers.at(std::string(REQUEST_ID_HEADER)), *id);
   }
 
@@ -504,7 +499,10 @@ namespace
     rpc->clear_response_headers();
     completed(HTTP_STATUS_INTERNAL_SERVER_ERROR);
     EXPECT_TRUE(scope->completion_logged);
-    EXPECT_EQ(logs->matching("Status=500").size(), 2);
+    const auto ends = logs->matching("::END::");
+    ASSERT_EQ(ends.size(), 1);
+    EXPECT_THAT(ends[0], HasSubstr("Stage=MAIN"));
+    EXPECT_THAT(ends[0], HasSubstr("Status=500 TxId=2.3 TimeMs="));
   }
 
   TEST_F(TracingTest, UnscopedEventsDoNotInventCorrelation)

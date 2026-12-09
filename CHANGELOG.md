@@ -6,9 +6,16 @@ The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Upgrade notes
+- Request logs now contain exactly one `::END:: Stage=MAIN` record per request,
+  written at final completion with the final HTTP status. Locally committed
+  requests carry `TxId` on that record; the separate `Stage=POSTCOMMIT` END
+  record is no longer emitted. Queries that read `TxId` from POSTCOMMIT records
+  or count both stages should use the MAIN record.
+
 ### Changes
 - Expand request logging to authentication, routing and final framework
-  failures while retaining the existing MAIN/POSTCOMMIT log structure.
+  failures, keeping the existing START/END field format.
 
 ## [0.22.0]
 ### Upgrade notes

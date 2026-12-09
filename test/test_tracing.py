@@ -20,7 +20,7 @@ REQUEST_ID_REGEX = re.compile(r"[0-9a-f]+")
 JSON_ENDPOINTS = ["/version", "/configuration"]
 
 
-def wait_for_request_logs(cchost, client_request_id, *, postcommit=False):
+def wait_for_request_logs(cchost, client_request_id):
     deadline = time.monotonic() + 5
     while True:
         entries = [
@@ -35,28 +35,29 @@ def wait_for_request_logs(cchost, client_request_id, *, postcommit=False):
             for entry in entries
             if f"ClientRequestId={client_request_id} " in entry["msg"]
         ]
-        stage = "POSTCOMMIT" if postcommit else "MAIN"
-        if any(f"::END:: Stage={stage} " in entry["msg"] for entry in request_logs):
+        if any("::END::" in entry["msg"] for entry in request_logs):
             return request_logs
         assert time.monotonic() < deadline, request_logs
         time.sleep(0.05)
 
 
-def assert_completion(response, request_logs, *, started, postcommit=False):
+def assert_completion(response, request_logs, *, started, tx_id=None):
     request_id = response.headers[REQUEST_ID_HEADER]
     assert REQUEST_ID_REGEX.fullmatch(request_id)
     starts = [entry for entry in request_logs if "::START::" in entry["msg"]]
-    ends = [entry for entry in request_logs if "::END:: Stage=MAIN " in entry["msg"]]
-    commits = [
-        entry for entry in request_logs if "::END:: Stage=POSTCOMMIT " in entry["msg"]
-    ]
+    ends = [entry for entry in request_logs if "::END::" in entry["msg"]]
     assert len(starts) == int(started), request_logs
+    # Exactly one END per request, so counting END records counts requests.
     assert len(ends) == 1, request_logs
-    assert len(commits) == int(postcommit), request_logs
-    for entry in ends + commits:
-        assert entry["level"].upper() == "INFO"
-        assert f" Status={response.status_code} " in entry["msg"]
-        assert re.search(r" TimeMs=-?\d+ ", entry["msg"])
+    end = ends[0]["msg"]
+    assert ends[0]["level"].upper() == "INFO"
+    assert "::END:: Stage=MAIN " in end
+    assert f" Status={response.status_code} " in end
+    assert re.search(r" TimeMs=-?\d+ ", end)
+    if tx_id is None:
+        assert " TxId=" not in end
+    else:
+        assert f" TxId={tx_id} TimeMs=" in end
     assert all(f"RequestId={request_id} " in entry["msg"] for entry in request_logs)
 
 
@@ -254,17 +255,17 @@ class TestRequestLogging:
         )
         expected_status = 201 if wait_for_commit else (303 if api_version else 202)
         assert response.status_code == expected_status, response.text
-        request_logs = wait_for_request_logs(cchost, client_request_id, postcommit=True)
-        assert_completion(response, request_logs, started=True, postcommit=True)
+        request_logs = wait_for_request_logs(cchost, client_request_id)
+        assert_completion(
+            response,
+            request_logs,
+            started=True,
+            tx_id=response.headers["x-ms-ccf-transaction-id"],
+        )
         if wait_for_commit:
             assert response.headers["content-type"] == (
                 "application/scitt-receipt+cose" if api_version else "application/cose"
             )
-        tx_id = response.headers["x-ms-ccf-transaction-id"]
-        commits = [
-            entry for entry in request_logs if "Stage=POSTCOMMIT" in entry["msg"]
-        ]
-        assert f" TxId={tx_id} " in commits[0]["msg"]
 
     def test_large_metadata_does_not_change_echoed_header(
         self, client: Client, cchost: CCHost

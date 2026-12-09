@@ -5,25 +5,26 @@ SCITT retains its existing `::START::` / `::END::` messages and space-separated
 `TimeMs`, and request-ID fields. Matched SCITT handlers retain their route
 template in `Path`; `URL` retains the requested URL. A wrapped request emits
 one `START Stage=MAIN` and one final `END Stage=MAIN`, even if CCF retries it.
-If CCF invokes its local-commit hook, the existing `END Stage=POSTCOMMIT`
-record with `TxId` is retained. Both END stages are emitted at final completion,
-in MAIN/POSTCOMMIT order, and report the same final response status and duration
-from the initial request attempt, rather than a provisional handler status.
+Every request produces exactly one END record, so END records can be counted as
+requests. If the transaction was committed locally, that END carries its `TxId`;
+the separate `END Stage=POSTCOMMIT` record is no longer emitted. END is written
+at final completion and reports the final response status and the duration from
+the initial request attempt, rather than a provisional handler status.
 
 Request completion is logged as follows:
 
 | Case | SCITT completion |
 | --- | --- |
-| Wrapped success or application error | START and final MAIN END; POSTCOMMIT END if locally committed |
+| Wrapped success or application error | START and one final MAIN END, with `TxId` if locally committed |
 | Missing, invalid, untrusted, or claim-rejected JWT | Existing INFO audit (`ClientRequestId`, `Verb`, `URL`, `Status=401`, `Code`, `Reason`) is retained; MAIN END adds the correlated 401 and existing `Code=InvalidAuthenticationInfo` |
 | Unknown route, unsupported verb, OPTIONS | MAIN END only, with 404, 405, or 204 |
-| Unwrapped CCF endpoint in the application registry | MAIN END without START; POSTCOMMIT if its hook runs |
+| Unwrapped CCF endpoint in the application registry | MAIN END without START, with `TxId` if its local-commit hook runs |
 | Handler/framework exception or framework status override | END uses CCF's final status; request-ID headers are restored if CCF cleared them |
-| Transaction conflicts or exhausted retries | One ID and START across attempts, then final END(s); attempt-local error/commit state is reset |
+| Transaction conflicts or exhausted retries | One ID and START across attempts, then one final END; attempt-local error/commit state is reset |
 | Redirect to primary | Follower MAIN END with 307; followed primary execution logs separately |
 | Internal forwarding | No false successful follower END; primary logs local execution |
-| Direct/redirected `waitForCommit` | END(s) wait for the consensus callback's final status |
-| Internally forwarded `waitForCommit` | Synchronous END(s); CCF does not invoke that callback on forwarded responses |
+| Direct/redirected `waitForCommit` | END waits for the consensus callback's final status |
+| Internally forwarded `waitForCommit` | Synchronous END; CCF does not invoke that callback on forwarded responses |
 | Endpoint/allowed-verb lookup exception | CCF handles the exception and emits MAIN END with the final status; retryable lookup conflicts retain the same scope and ID |
 | Unscoped readiness/backpressure rejection | Existing INFO `DispatchFailedEvent: <path> <status>`, escaped and capped, no invented END |
 | Unscoped completion | INFO `RequestCompletedEvent: status=<status>, scope=unavailable`, no invented IDs |

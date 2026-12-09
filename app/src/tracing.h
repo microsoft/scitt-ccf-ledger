@@ -23,7 +23,6 @@ namespace scitt
     "x-ms-client-request-id";
 
   static constexpr auto FN_STAGE_MAIN = "MAIN";
-  static constexpr auto FN_STAGE_POSTCOMMIT = "POSTCOMMIT";
   inline constexpr size_t MAX_LOGGED_PATH = 1024;
   inline constexpr size_t MAX_LOGGED_QUERY = 1024;
   inline constexpr size_t MAX_LOGGED_URL = 2048;
@@ -231,17 +230,9 @@ namespace scitt
             duration_ms);
         }
       }
-      log_request_end(rpc_ctx, request, FN_STAGE_MAIN, status, duration_ms);
-      if (request.tx_id.has_value())
-      {
-        log_request_end(
-          rpc_ctx,
-          request,
-          FN_STAGE_POSTCOMMIT,
-          status,
-          duration_ms,
-          request.tx_id);
-      }
+      // Exactly one END per request, so request counts are not inflated.
+      log_request_end(
+        rpc_ctx, request, FN_STAGE_MAIN, status, duration_ms, request.tx_id);
     };
     scope->restore_response_headers();
     return scope;
