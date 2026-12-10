@@ -3,7 +3,7 @@
 # Licensed under the MIT License.
 
 # Copied from:
-# https://github.com/microsoft/CCF/blob/main/python/utils/keygenerator.sh
+# https://github.com/microsoft/CCF/blob/37fe552891b3466bbc564f706c4f3fff302af219/python/utils/keygenerator.sh
 
 set -e
 
@@ -14,7 +14,7 @@ SUPPORTED_CURVES="$DEFAULT_CURVE|$FAST_CURVE"
 DIGEST_SHA384="sha384"
 DIGEST_SHA256="sha256"
 
-RSA_SIZE=2048
+RSA_SIZE=3072
 
 curve=$DEFAULT_CURVE
 name=""

@@ -371,7 +371,7 @@ image was never built from.
 
 `scripts/check-build-inputs.sh` reports the same values on a schedule, so a CCF
 asset that moves or disappears shows up within the week rather than years later.
-`scripts/check-ccf-version.sh` confirms that all five files naming the release
+`scripts/check-ccf-version.sh` confirms that all six files naming the release
 agree on it; see [DEVELOPMENT.md](../DEVELOPMENT.md).
 
 ### 3. Verify UVM
