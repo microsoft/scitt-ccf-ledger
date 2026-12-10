@@ -75,6 +75,8 @@ jobs:
           path: |
             /tmp/pytest-of-root/*current/*current/*.{out,err}
             /tmp/pytest-of-root/*current/*current/config.json
+            /tmp/pytest-of-root/*current/test_request_logging_on_three_*/request_logging_*/out
+            /tmp/pytest-of-root/*current/test_request_logging_on_three_*/request_logging_*/err
           if-no-files-found: warn
 
   build-test-multi-node:

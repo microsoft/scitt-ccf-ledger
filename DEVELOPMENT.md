@@ -207,6 +207,9 @@ To start the tests you need to use the script `run_functional_tests.sh`.
 Specific functional test can also be run by passing additional `pytest` arguments, e.g. `./run_functional_tests.sh -k test_use_cacert_submit_verify_x509_signature`
 
 Note: the functional tests will launch their own CCF network on a randomly assigned port. You do not need to start an instance beforehand.
+The request logging tests for internally forwarded and redirected requests
+also start their own three-node networks, using CCF's test infrastructure under
+`/opt/ccf` (override with `CCF_DIR`).
 
 **Using Docker**
 

@@ -7,12 +7,40 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 ### Upgrade notes
+- Request logs now contain exactly one `::END:: Stage=MAIN` record per request,
+  written at final completion with the final HTTP status. Locally committed
+  requests carry `TxId` on that record; the separate `Stage=POSTCOMMIT` END
+  record is no longer emitted. Queries that read `TxId` from POSTCOMMIT records
+  or count both stages should use the MAIN record.
+- Requests that end before a SCITT handler runs now also get an
+  `::END:: Stage=MAIN` record, but no `::START::`: JWT authentication failures
+  (401), follower redirects to the primary (307), unknown routes (404),
+  unsupported verbs (405) and OPTIONS (204). START and END therefore no longer
+  pair one-to-one. Monitors that pair them should join on `RequestId` or count
+  only END records that have a matching START. For 404, 405 and OPTIONS, the END
+  replaces the `DispatchFailedEvent: <path> <status>` line, which remains only
+  for requests CCF rejects before routing, such as before the service opens or
+  under backpressure.
+- For `waitForCommit=true` registrations, END is written after the transaction
+  commits, so `TimeMs` now includes the commit wait. Requests internally
+  forwarded from a backup are not held for commit, so their `TimeMs` is
+  unchanged.
 - CCF 7.0.31 requires `client_connection_timeout` to be at least `1ms`, even
   with legacy node-to-node channels. The repository's node configurations omit
   it and retain the `2s` default; node-to-node TLS remains opt-in.
 - Fluentd drop reports now use structured `key=value` fields and are limited
   to one per `drop_report_interval` (default `1min`) per collector. Update
   log-based alerts that expect the old `Dropped N trace events` message.
+
+### Changes
+- Update CCF to 7.0.31, including fencing local writes, signatures and snapshot
+  evidence against primary step-down, snapshot receipt rollback fixes, and
+  graceful handling of repeated shutdown signals.
+- Expand request logging to authentication, routing and final framework
+  failures, keeping the existing START/END field format.
+
+## [0.22.0]
+### Upgrade notes
 - CCF 7.0.29 validates `accepted_endpoints` regular expressions at startup,
   including with `--check`; invalid patterns now prevent nodes from starting.
 - Deployments using CCF's experimental Fluentd exporter must rename
@@ -21,9 +49,6 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   `process_id` and `h_ts`. The log message's nested `h_ts` is unchanged.
 
 ### Changes
-- Update CCF to 7.0.31, including fencing local writes, signatures and snapshot
-  evidence against primary step-down, snapshot receipt rollback fixes, and
-  graceful handling of repeated shutdown signals.
 - Update CCF to 7.0.30, including QuickJS stack, execution-time and direct-eval
   fixes, faster committed ledger chunk lookups, and availability of chunks
   committed during recovery as soon as the recovered service opens.
@@ -65,6 +90,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Fix fresh pyscitt installations rejecting valid transparent statements in
   `scitt validate` and `scitt pretty-receipt` by decoding COSE_Sign1 arrays
   in a form compatible with `pycose` on `cbor2` 6.
+
+[0.22.0]: https://github.com/microsoft/scitt-ccf-ledger/releases/tag/0.22.0
 
 ## [0.21.0]
 ### Upgrade notes
