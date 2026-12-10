@@ -67,6 +67,9 @@ jobs:
         run: |
           tdnf install -y dotnet-sdk-8.0.x86_64
       - run: ./run_functional_tests.sh
+      # Forwarding and redirection need several nodes, so a few request logging
+      # checks run on their own three-node networks, reusing this job's build.
+      - run: ./run_request_logging_network_tests.sh
       - name: "Upload logs"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: success() || failure()
@@ -75,6 +78,8 @@ jobs:
           path: |
             /tmp/pytest-of-root/*current/*current/*.{out,err}
             /tmp/pytest-of-root/*current/*current/config.json
+            /tmp/scitt-request-logging-network/*/out
+            /tmp/scitt-request-logging-network/*/err
           if-no-files-found: warn
 
   build-test-multi-node:

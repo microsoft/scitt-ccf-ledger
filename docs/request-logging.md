@@ -56,4 +56,8 @@ The node and governance registries are outside SCITT's application registry.
 
 Regression coverage is in `app/unit-tests/tracing_test.cpp` and
 `test/test_tracing.py`; both are included in the existing native/functional test
-suites.
+suites. Internally forwarded and redirected requests need several nodes, so
+`test/request_logging_network.py` checks them on three-node networks: every
+request has exactly one END across all nodes, with no END on a forwarding
+backup. CI runs it after the functional tests, reusing the same build, with
+`./run_request_logging_network_tests.sh`.

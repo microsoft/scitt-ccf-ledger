@@ -12,6 +12,19 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   requests carry `TxId` on that record; the separate `Stage=POSTCOMMIT` END
   record is no longer emitted. Queries that read `TxId` from POSTCOMMIT records
   or count both stages should use the MAIN record.
+- Requests that end before a SCITT handler runs now also get an
+  `::END:: Stage=MAIN` record, but no `::START::`: JWT authentication failures
+  (401), follower redirects to the primary (307), unknown routes (404),
+  unsupported verbs (405) and OPTIONS (204). START and END therefore no longer
+  pair one-to-one. Monitors that pair them should join on `RequestId` or count
+  only END records that have a matching START. For 404, 405 and OPTIONS, the END
+  replaces the `DispatchFailedEvent: <path> <status>` line, which remains only
+  for requests CCF rejects before routing, such as before the service opens or
+  under backpressure.
+- For `waitForCommit=true` registrations, END is written after the transaction
+  commits, so `TimeMs` now includes the commit wait. Requests internally
+  forwarded from a backup are not held for commit, so their `TimeMs` is
+  unchanged.
 
 ### Changes
 - Expand request logging to authentication, routing and final framework

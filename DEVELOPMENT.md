@@ -208,6 +208,14 @@ Specific functional test can also be run by passing additional `pytest` argument
 
 Note: the functional tests will launch their own CCF network on a randomly assigned port. You do not need to start an instance beforehand.
 
+Request logging for internally forwarded and redirected requests is checked on
+its own three-node networks, using the same build and CCF's test infrastructure
+under `/opt/ccf`:
+
+```sh
+./run_request_logging_network_tests.sh
+```
+
 **Using Docker**
 
 The script will launch the built Docker image and will execute tests against it:
