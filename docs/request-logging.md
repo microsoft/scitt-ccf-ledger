@@ -59,5 +59,6 @@ Regression coverage is in `app/unit-tests/tracing_test.cpp` and
 suites. Internally forwarded and redirected requests need several nodes, so
 `test/request_logging_network.py` checks them on three-node networks: every
 request has exactly one END across all nodes, with no END on a forwarding
-backup. CI runs it after the functional tests, reusing the same build, with
-`./run_request_logging_network_tests.sh`.
+backup. `test_request_logging_on_three_node_network` in `test/test_tracing.py`
+runs it as part of `./run_functional_tests.sh`, using the same `cchost` build
+and CCF's test infrastructure from `/opt/ccf` (or `CCF_DIR`).

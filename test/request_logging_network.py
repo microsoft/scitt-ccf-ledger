@@ -15,8 +15,8 @@ gets exactly one END with its final status:
 - Redirected writes: the backup logs an END for its 307, and the primary logs
   the followed request. waitForCommit is logged after commit with 201.
 
-Run from the repository root with CCF's test infrastructure importable, for
-example through run_request_logging_network_tests.sh.
+Run from the repository root with CCF's test infrastructure importable;
+test_tracing.py runs it as part of the functional tests.
 """
 
 import re

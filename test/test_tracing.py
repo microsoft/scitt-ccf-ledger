@@ -2,8 +2,12 @@
 # Licensed under the MIT License.
 
 import json
+import os
 import re
+import subprocess
+import sys
 import time
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -11,13 +15,14 @@ import pytest
 from pyscitt import crypto
 from pyscitt.client import Client
 
-from .infra.cchost import CCHost
+from .infra.cchost import CCHost, get_default_cchost_path
 from .infra.jwt_issuer import JwtIssuer
 
 REQUEST_ID_HEADER = "x-ms-request-id"
 CLIENT_REQUEST_ID_HEADER = "x-ms-client-request-id"
 REQUEST_ID_REGEX = re.compile(r"[0-9a-f]+")
 JSON_ENDPOINTS = ["/version", "/configuration"]
+CCF_DIR = Path(os.environ.get("CCF_DIR", "/opt/ccf"))
 
 
 def wait_for_request_logs(cchost, client_request_id):
@@ -285,3 +290,45 @@ class TestRequestLogging:
             entry["msg"] for entry in request_logs if "::END::" in entry["msg"]
         )
         assert re.search(r"Query=\S{1024} URL=", message)
+
+
+@pytest.mark.parametrize("mode", ["forwarding", "redirect"])
+def test_request_logging_on_three_node_network(pytestconfig, tmp_path, mode):
+    """
+    Internally forwarded and redirected requests need several nodes, so
+    request_logging_network.py starts its own three-node network with CCF's
+    test infrastructure, using the same cchost binary as the other tests.
+    """
+    if not pytestconfig.getoption("--start-cchost"):
+        pytest.skip("Requires a locally built cchost binary")
+    if not (CCF_DIR / "bin" / "infra").is_dir():
+        message = f"CCF's test infrastructure was not found in {CCF_DIR}/bin"
+        if os.environ.get("SCITT_CI"):
+            pytest.fail(message)
+        pytest.skip(message)
+    cchost = pytestconfig.getoption("--cchost-binary") or get_default_cchost_path()
+    pythonpath = os.pathsep.join(
+        filter(None, [str(CCF_DIR / "bin"), os.environ.get("PYTHONPATH")])
+    )
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "test.request_logging_network",
+            f"--{mode}",
+            "--binary-dir",
+            str(CCF_DIR / "bin"),
+            "--package",
+            str(Path(cchost).absolute()),
+            "--workspace",
+            str(tmp_path),
+            "--label",
+            f"request_logging_{mode}",
+            "--worker-threads",
+            "2",
+        ],
+        cwd=Path(__file__).resolve().parent.parent,
+        env={**os.environ, "PYTHONPATH": pythonpath},
+        check=True,
+        timeout=600,
+    )
