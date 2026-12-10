@@ -25,8 +25,17 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   commits, so `TimeMs` now includes the commit wait. Requests internally
   forwarded from a backup are not held for commit, so their `TimeMs` is
   unchanged.
+- CCF 7.0.31 requires `client_connection_timeout` to be at least `1ms`, even
+  with legacy node-to-node channels. The repository's node configurations omit
+  it and retain the `2s` default; node-to-node TLS remains opt-in.
+- Fluentd drop reports now use structured `key=value` fields and are limited
+  to one per `drop_report_interval` (default `1min`) per collector. Update
+  log-based alerts that expect the old `Dropped N trace events` message.
 
 ### Changes
+- Update CCF to 7.0.31, including fencing local writes, signatures and snapshot
+  evidence against primary step-down, snapshot receipt rollback fixes, and
+  graceful handling of repeated shutdown signals.
 - Expand request logging to authentication, routing and final framework
   failures, keeping the existing START/END field format.
 
