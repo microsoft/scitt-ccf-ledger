@@ -168,6 +168,7 @@ namespace scitt
                 info.rpc_ctx->get_request_header(ccf::http::headers::HOST);
               if (info.status == ccf::FinalTxStatus::Invalid)
               {
+                record_request_error(*info.rpc_ctx, errors::InternalError);
                 info.rpc_ctx->set_response_status(
                   HTTP_STATUS_SERVICE_UNAVAILABLE);
                 info.rpc_ctx->set_response_header(
@@ -184,6 +185,17 @@ namespace scitt
                 ccf::endpoints::build_receipt_for_committed_tx(context_, info);
               if (receipt == nullptr)
               {
+                // CCF has already replaced the response with a 500 error
+                // describing why; also record it in the request's logs.
+                const auto& error = info.rpc_ctx->get_response_body();
+                SCITT_FAIL(
+                  "Failed to build receipt for committed transaction {}: {}",
+                  info.tx_id.to_str(),
+                  escape_log_field(
+                    std::string(error.begin(), error.end()),
+                    MAX_LOGGED_REASON,
+                    false));
+                record_request_error(*info.rpc_ctx, errors::InternalError);
                 return;
               }
 

@@ -371,6 +371,41 @@ namespace
     EXPECT_EQ(rpc->response_headers.at(std::string(REQUEST_ID_HEADER)), *id);
   }
 
+  TEST_F(TracingTest, ConsensusCallbackRecordsErrorCodeOnItsRequest)
+  {
+    const auto scope = begin();
+    run([&](auto&) {
+      set_logged_consensus_committed_function(*rpc, [](auto& info) {
+        record_request_error(*info.rpc_ctx, errors::InternalError);
+        info.rpc_ctx->set_response_status(HTTP_STATUS_SERVICE_UNAVAILABLE);
+      });
+    });
+    scope->locally_committed({2, 3}, false);
+    completed(HTTP_STATUS_ACCEPTED);
+    EXPECT_TRUE(logs->matching("::END::").empty());
+    auto other = std::make_shared<AppData>();
+    current_request_scope = other;
+    ccf::endpoints::CommittedTxInfo info{};
+    info.rpc_ctx = rpc;
+    info.status = ccf::FinalTxStatus::Invalid;
+    rpc->callback(info);
+    EXPECT_EQ(get_request_scope(), other);
+    EXPECT_FALSE(other->error_code);
+    const auto ends = logs->matching("::END::");
+    ASSERT_EQ(ends.size(), 1);
+    EXPECT_THAT(
+      ends[0], HasSubstr("Status=503 Code=InternalError TxId=2.3 TimeMs="));
+  }
+
+  TEST_F(TracingTest, RecordRequestErrorIgnoresOtherRequests)
+  {
+    auto other = std::make_shared<AppData>();
+    current_request_scope = other;
+    record_request_error(*rpc, errors::InternalError);
+    EXPECT_FALSE(other->error_code);
+    EXPECT_FALSE(get_request_scope());
+  }
+
   TEST_F(TracingTest, ConsensusExceptionBecomesCorrelatedInternalError)
   {
     const auto scope = begin();

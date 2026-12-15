@@ -145,7 +145,7 @@ namespace scitt
           MAX_LOGGED_CLIENT_ID),
         ctx->get_request_verb().c_str(),
         escape_log_field(ctx->get_request_url(), MAX_LOGGED_URL),
-        escape_log_field(error_reason, MAX_LOGGED_QUERY, false));
+        escape_log_field(error_reason, MAX_LOGGED_REASON, false));
     }
   };
 

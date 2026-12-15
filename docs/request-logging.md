@@ -24,6 +24,7 @@ Request completion is logged as follows:
 | Redirect to primary | Follower MAIN END with 307; followed primary execution logs separately |
 | Internal forwarding | No false successful follower END; primary logs local execution |
 | Direct/redirected `waitForCommit` | END waits for the consensus callback's final status |
+| `waitForCommit` rolled back, or committed but no receipt could be built | END carries `Code=InternalError` with the final 503 or 500; a receipt failure also logs a correlated FAIL diagnostic with the TxId and CCF's reason |
 | Internally forwarded `waitForCommit` | Synchronous END; CCF does not invoke that callback on forwarded responses |
 | Endpoint/allowed-verb lookup exception | CCF handles the exception and emits MAIN END with the final status; retryable lookup conflicts retain the same scope and ID |
 | Unscoped readiness/backpressure rejection | Existing INFO `DispatchFailedEvent: <path> <status>`, escaped and capped, no invented END |

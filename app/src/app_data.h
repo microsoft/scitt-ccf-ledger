@@ -110,6 +110,38 @@ namespace scitt
     return scope;
   }
 
+  // Records the error code reported in the request's END record.
+  template <typename RpcContext>
+  void record_request_error(const RpcContext& ctx, const std::string& code)
+  {
+    if (const auto scope = get_request_scope(ctx))
+    {
+      scope->error_code = code;
+    }
+  }
+
+  // Exposes a deferred callback's request scope to helpers such as
+  // record_request_error, restoring the previous scope afterwards.
+  class ScopedRequestScope
+  {
+  private:
+    std::weak_ptr<AppData> previous = current_request_scope;
+
+  public:
+    explicit ScopedRequestScope(const std::shared_ptr<AppData>& scope)
+    {
+      current_request_scope = scope;
+    }
+
+    ~ScopedRequestScope()
+    {
+      current_request_scope = previous;
+    }
+
+    ScopedRequestScope(const ScopedRequestScope&) = delete;
+    ScopedRequestScope& operator=(const ScopedRequestScope&) = delete;
+  };
+
   template <typename RpcContext>
   std::shared_ptr<AppData> begin_request_scope(RpcContext& ctx)
   {

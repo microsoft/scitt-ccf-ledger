@@ -27,6 +27,7 @@ namespace scitt
   inline constexpr size_t MAX_LOGGED_QUERY = 1024;
   inline constexpr size_t MAX_LOGGED_URL = 2048;
   inline constexpr size_t MAX_LOGGED_CLIENT_ID = 128;
+  inline constexpr size_t MAX_LOGGED_REASON = 1024;
 
   inline std::string escape_log_field(
     std::string_view value, size_t max_length, bool escape_spaces = true)
@@ -294,6 +295,7 @@ namespace scitt
       [scope,
        callback = std::move(callback)](ccf::endpoints::CommittedTxInfo& info) {
         const ScopedTracingContext correlation(scope);
+        const ScopedRequestScope request(scope);
         try
         {
           callback(info);
