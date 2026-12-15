@@ -1,7 +1,9 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 import json
+import subprocess
 from hashlib import sha256
+from pathlib import Path
 
 import cbor2
 import pytest
@@ -9,6 +11,7 @@ from cryptography import x509
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePublicKey
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from jwcrypto import jwk
 
 from pyscitt import crypto
@@ -86,6 +89,21 @@ def pem_cert_to_ccf_jwk(cert_pem: str) -> dict:
     )
     jwk_from_cert["kid"] = ccf_kid
     return jwk_from_cert
+
+
+def test_member_encryption_key_size(tmp_path):
+    keygenerator = Path(__file__).resolve().parents[1] / "docker/keygenerator.sh"
+    subprocess.run(
+        [str(keygenerator), "--name", "member", "--gen-enc-key"],
+        cwd=tmp_path,
+        capture_output=True,
+        check=True,
+    )
+    public_key = serialization.load_pem_public_key(
+        (tmp_path / "member_enc_pubk.pem").read_bytes()
+    )
+    assert isinstance(public_key, RSAPublicKey)
+    assert public_key.key_size == 3072
 
 
 def test_jwks(client: Client):

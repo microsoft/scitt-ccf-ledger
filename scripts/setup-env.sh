@@ -4,10 +4,10 @@
 
 set -ex
 
-CCF_VERSION=${CCF_VERSION:-"7.0.31"}
+CCF_VERSION=${CCF_VERSION:-"7.0.32"}
 # SHA-256 of the ccf_devel_*_x86_64.rpm asset of the ccf-<CCF_VERSION> release,
 # as GitHub lists it; set it too whenever CCF_VERSION changes or is overridden.
-CCF_RPM_SHA256=${CCF_RPM_SHA256:-"a11189dacf85d34b0209ec16b72e96d87264072ee04db3e394e8f68ae709e0fb"}
+CCF_RPM_SHA256=${CCF_RPM_SHA256:-"21c66e83849b5e09f24aef1c88f4551f63130cee3c843215ddc16e62cd4f553e"}
 
 # Runs a command up to 3 times, because package servers fail transiently (for
 # example with HTTP 429 from packages.microsoft.com).
