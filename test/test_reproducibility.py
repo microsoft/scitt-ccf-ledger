@@ -67,9 +67,20 @@ def status_api():
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             requests.append(self.path)
-            self.send_response(payload.get("http_status", 200))
+            payload.setdefault("request_headers", []).append(dict(self.headers))
+            # Scripted responses are (status, headers[, statuses]) and are
+            # served in order before the default response.
+            responses = payload.get("responses", [])
+            status, headers, *rest = (
+                responses.pop(0) if responses else (payload.get("http_status", 200), {})
+            )
+            statuses = rest[0] if rest else payload["statuses"]
+            self.send_response(status)
+            for name, value in headers.items():
+                self.send_header(name, value)
             self.end_headers()
-            self.wfile.write(json.dumps(payload).encode())
+            if status != 304:
+                self.wfile.write(json.dumps({"statuses": statuses}).encode())
 
         def log_message(self, *_args):
             pass
@@ -94,15 +105,16 @@ def mapping(base, verified, **overrides):
     }
 
 
-def resolve(repo, checkout, api):
+def resolve(repo, checkout, api, timeout=0, **env):
     return subprocess.run(
         [sys.executable, str(RESOLVER), checkout],
         cwd=repo,
         env={
-            **os.environ,
+            **{k: v for k, v in os.environ.items() if k != "GITHUB_TOKEN"},
             "SCITT_STATUS_API": api,
-            "SCITT_STATUS_TIMEOUT": "0",
+            "SCITT_STATUS_TIMEOUT": str(timeout),
             "SCITT_STATUS_INTERVAL": "0",
+            **env,
         },
         capture_output=True,
         text=True,
@@ -211,3 +223,59 @@ def test_reject_invalid_api_response(source_repo, status_api):
     assert result.returncode != 0
     assert "invalid commit status entry" in result.stderr
     assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Retry-After": "1"},
+        {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "0"},
+    ],
+)
+@pytest.mark.parametrize("http_status", [403, 429])
+def test_retry_rate_limited_request(source_repo, status_api, http_status, headers):
+    repo, base, _head, verified, checkout = source_repo
+    api, payload, requests = status_api
+    payload["statuses"] = [mapping(base, verified)]
+    payload["responses"] = [(http_status, headers)]
+    result = resolve(repo, checkout, api, timeout=5)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == verified
+    assert "rate limit exceeded, retrying" in result.stderr
+    assert len(requests) == 2
+
+
+def test_rate_limit_past_timeout_fails(source_repo, status_api):
+    repo, base, _head, verified, checkout = source_repo
+    api, payload, requests = status_api
+    payload["statuses"] = [mapping(base, verified)]
+    payload["responses"] = [(403, {"Retry-After": "3600"})]
+    result = resolve(repo, checkout, api, timeout=5)
+    assert result.returncode != 0
+    assert "rate limit exceeded; it resets in 3600s" in result.stderr
+    assert result.stdout == ""
+    assert len(requests) == 1
+
+
+def test_poll_with_conditional_requests(source_repo, status_api):
+    repo, base, _head, verified, checkout = source_repo
+    api, payload, _requests = status_api
+    payload["statuses"] = [mapping(base, verified)]
+    payload["responses"] = [(200, {"ETag": '"pending"'}, []), (304, {})]
+    result = resolve(repo, checkout, api, timeout=5)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == verified
+    sent = payload["request_headers"]
+    assert len(sent) == 3
+    assert "If-None-Match" not in sent[0]
+    assert sent[1]["If-None-Match"] == '"pending"'
+
+
+def test_send_github_token(source_repo, status_api):
+    repo, base, _head, verified, checkout = source_repo
+    api, payload, _requests = status_api
+    payload["statuses"] = [mapping(base, verified)]
+    result = resolve(repo, checkout, api, GITHUB_TOKEN="secret-token")
+    assert result.returncode == 0, result.stderr
+    assert payload["request_headers"][0]["Authorization"] == "Bearer secret-token"
+    assert "secret-token" not in result.stdout + result.stderr

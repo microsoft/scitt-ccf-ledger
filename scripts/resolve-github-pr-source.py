@@ -10,7 +10,9 @@ import re
 import subprocess
 import sys
 import time
-from urllib.error import URLError
+from email.message import Message
+from typing import Optional
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 
@@ -20,8 +22,25 @@ def git(*args: str) -> str:
     ).stdout.strip()
 
 
+def rate_limit_wait(headers: Message) -> Optional[float]:
+    """Seconds until GitHub accepts requests again, if this is a rate limit."""
+    retry_after = headers.get("retry-after")
+    if retry_after is not None and retry_after.isdigit():
+        return float(retry_after)
+    if headers.get("x-ratelimit-remaining") == "0":
+        reset = headers.get("x-ratelimit-reset")
+        if reset is not None and reset.isdigit():
+            return max(0.0, int(reset) - time.time())
+    return None
+
+
 def resolve_source(
-    merge: str, api: str, repository: str, timeout: int, interval: int
+    merge: str,
+    api: str,
+    repository: str,
+    timeout: int,
+    interval: int,
+    token: Optional[str] = None,
 ) -> str:
     parents = git("show", "-s", "--format=%P", merge).split()
     if len(parents) != 2:
@@ -34,10 +53,42 @@ def resolve_source(
         f"Waiting for GitHub's verified merge of {head} into {base}.", file=sys.stderr
     )
 
+    etag = None
+    payload = None
     while True:
-        request = Request(url, headers={"Accept": "application/vnd.github+json"})
-        with urlopen(request, timeout=60) as response:
-            payload = json.load(response)
+        headers = {"Accept": "application/vnd.github+json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        # GitHub does not count 304 Not Modified against the rate limit.
+        if etag is not None:
+            headers["If-None-Match"] = etag
+        try:
+            with urlopen(Request(url, headers=headers), timeout=60) as response:
+                payload = json.load(response)
+                etag = response.headers.get("etag")
+        except HTTPError as error:
+            if error.code == 304 and payload is not None:
+                pass
+            else:
+                wait = (
+                    rate_limit_wait(error.headers) if error.code in (403, 429) else None
+                )
+                if wait is None:
+                    raise
+                wait = max(wait, 1.0)
+                remaining = deadline - time.monotonic()
+                if wait > remaining:
+                    raise ValueError(
+                        f"GitHub API rate limit exceeded; it resets in {wait:.0f}s, "
+                        f"after the {timeout}s status timeout. Set GITHUB_TOKEN "
+                        "to raise the limit; no source was selected."
+                    ) from error
+                print(
+                    f"GitHub API rate limit exceeded, retrying in {wait:.0f}s.",
+                    file=sys.stderr,
+                )
+                time.sleep(wait)
+                continue
         if not isinstance(payload, dict) or not isinstance(
             payload.get("statuses"), list
         ):
@@ -101,6 +152,7 @@ def main() -> None:
                 os.environ.get("SCITT_STATUS_REPO", "microsoft/scitt-ccf-ledger"),
                 timeout,
                 interval,
+                os.environ.get("GITHUB_TOKEN") or None,
             )
         )
     except (ValueError, URLError, TimeoutError, subprocess.CalledProcessError) as error:
