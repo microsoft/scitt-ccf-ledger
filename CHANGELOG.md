@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 ### Upgrade notes
+- CCF 7.0.33 accepts snapshot receipt maps written by 8.x for rolling-upgrade
+  joins, verifying the classical receipt at key `0` and ignoring other
+  identities, including PQ. Single COSE snapshot receipts remain accepted.
+  Recovering a 7.x service from an 8.x snapshot remains unsupported, and the
+  7.x Python SDK still rejects snapshot receipt maps.
+- CCF's `TLS handshake completed` message now logs at `debug` instead of
+  `info`. Collectors that measure negotiated TLS groups from this message
+  require debug logging; review the deployment's security-critical log-level
+  policy before changing it.
 - CCF 7.0.32 rejects malformed `Accept` media ranges and quality values with
   `400 Bad Request`. Valid media parameters other than `q` are ignored, and
   media types and parameter names are matched case-insensitively.
@@ -31,6 +40,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   `process_id` and `h_ts`. The log message's nested `h_ts` is unchanged.
 
 ### Changes
+- Update CCF to 7.0.33, including classical snapshot receipt-map support for
+  joins and lower-noise TLS handshake logging. Align the six release
+  declarations and both development RPM checksums with the published release.
 - Update CCF to 7.0.32, including safe `Accept` header ordering, authenticated
   snapshot joins during public recovery, and RSA 3072 node encryption keys.
   Align Docker member encryption key generation with the upstream default and

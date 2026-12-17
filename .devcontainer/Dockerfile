@@ -1,7 +1,7 @@
-ARG CCF_VERSION="7.0.32"
+ARG CCF_VERSION="7.0.33"
 # SHA-256 of the ccf_devel_*_x86_64.rpm asset of the ccf-<CCF_VERSION> release,
 # as GitHub lists it; set it too whenever CCF_VERSION changes or is overridden.
-ARG CCF_RPM_SHA256="21c66e83849b5e09f24aef1c88f4551f63130cee3c843215ddc16e62cd4f553e"
+ARG CCF_RPM_SHA256="75e79c4e4586c4ad6ad4aefda36c88b2487aabcd1eb5159dd31ef72f9ab2277d"
 
 FROM mcr.microsoft.com/azurelinux/base/core:3.0
 
