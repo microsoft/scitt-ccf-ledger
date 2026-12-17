@@ -14,6 +14,7 @@
 #include "policy_engine.h"
 #include "service_endpoints.h"
 #include "tracing.h"
+#include "tracing_endpoint_registry.h"
 #include "util.h"
 #include "verifier.h"
 
@@ -86,7 +87,7 @@ namespace scitt
     return cose_receipt;
   }
 
-  class AppEndpoints : public ccf::UserEndpointRegistry
+  class AppEndpoints : public TracingEndpointRegistry
   {
   private:
     std::unique_ptr<verifier::Verifier> verifier = nullptr;
@@ -116,25 +117,16 @@ namespace scitt
       const ccf::endpoints::LocallyCommittedEndpointFunction& l,
       const ccf::AuthnPolicies& ap)
     {
-      const std::function<ccf::ApiResult(timespec & time)> get_time =
-        [this](timespec& time) {
-          return this->get_untrusted_host_time_v1(time);
-        };
-
       auto endpoint =
         ccf::UserEndpointRegistry::make_endpoint(
-          method,
-          verb,
-          tracing_adapter_first(error_adapter(f), method, get_time),
-          ap)
-          .set_locally_committed_function(
-            tracing_adapter_last(l, method, get_time));
+          method, verb, tracing_adapter_first(error_adapter(f), method), ap)
+          .set_locally_committed_function(l);
       return endpoint;
     }
 
   public:
     AppEndpoints(ccf::AbstractNodeContext& context_) :
-      ccf::UserEndpointRegistry(context_)
+      TracingEndpointRegistry(context_)
     {
       const ccf::AuthnPolicies authn_policy = {
         std::make_shared<ConfigurableEmptyAuthnPolicy>(),
@@ -169,12 +161,14 @@ namespace scitt
         const bool scrapi = is_scrapi_v9(ctx);
         if (wait_for_commit)
         {
-          ctx.rpc_ctx->set_consensus_committed_function(
+          set_logged_consensus_committed_function(
+            *ctx.rpc_ctx,
             [&context_, scrapi](ccf::endpoints::CommittedTxInfo& info) {
               auto host =
                 info.rpc_ctx->get_request_header(ccf::http::headers::HOST);
               if (info.status == ccf::FinalTxStatus::Invalid)
               {
+                record_request_error(*info.rpc_ctx, errors::InternalError);
                 info.rpc_ctx->set_response_status(
                   HTTP_STATUS_SERVICE_UNAVAILABLE);
                 info.rpc_ctx->set_response_header(
@@ -191,6 +185,17 @@ namespace scitt
                 ccf::endpoints::build_receipt_for_committed_tx(context_, info);
               if (receipt == nullptr)
               {
+                // CCF has already replaced the response with a 500 error
+                // describing why; also record it in the request's logs.
+                const auto& error = info.rpc_ctx->get_response_body();
+                SCITT_FAIL(
+                  "Failed to build receipt for committed transaction {}: {}",
+                  info.tx_id.to_str(),
+                  escape_log_field(
+                    std::string(error.begin(), error.end()),
+                    MAX_LOGGED_REASON,
+                    false));
+                record_request_error(*info.rpc_ctx, errors::InternalError);
                 return;
               }
 

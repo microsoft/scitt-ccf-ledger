@@ -15,3 +15,6 @@ mypy==1.19.1
 matplotlib
 pandas
 numpy
+# CCF's network test infrastructure (test/request_logging_network.py)
+openapi-core
+pyasn1
