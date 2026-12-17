@@ -243,11 +243,6 @@ using `scripts/resolve-github-pr-source.py`. The resolver verifies both parents
 and the source tree against its checkout. It fails if the record is missing or
 does not match; it never falls back to building the mutable merge ref. Main
 and release-tag builds continue to use their checked-out commit directly.
-While waiting it polls with conditional requests, which GitHub does not count
-against its API rate limit. If GitHub still rate-limits it, it waits for the
-limit to reset within its timeout (`SCITT_STATUS_TIMEOUT`, default 20 minutes),
-and fails if the reset comes later. Setting `GITHUB_TOKEN` authenticates its
-requests, raising the limit.
 
 It reads the record over the network, so it needs to reach
 `https://api.github.com`. If it cannot, it fails rather than passing: a check
