@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.serialization import (
 )
 from pycose.keys.cosekey import CoseKey
 
-from pyscitt import crypto
+from pyscitt import crypto, verify
 from pyscitt.client import Client
 
 from . import policies
@@ -109,6 +109,39 @@ class TestPolicyEngine:
             )
 
         return f
+
+    def test_fulcio_github_actions(
+        self, client: Client, configure_service, trust_store, signed_statement
+    ):
+        # Pin the Sigstore Fulcio root and GitHub Actions OIDC issuer independently
+        # of the statements being registered.
+        issuer = (
+            "did:x509:0:sha256:O6e2zE6VRp1NM0tJyyV62FNwdvqEsMqH_07P5qVGgME"
+            "::fulcio:issuer:https%3A%2F%2Ftoken.actions.githubusercontent.com"
+        )
+        policy = f"""export function apply(phdr) {{
+            return phdr.cwt?.iss === '{issuer}'
+                ? true : 'Untrusted Fulcio CA or OIDC issuer';
+        }}"""
+        configure_service({"policy": {"policyScript": policy}})
+
+        # Signed by https://github.com/achamayou/scitt-ccf-ledger/actions/runs/50260168304
+        for number in (1, 2):
+            path = (
+                Path(__file__).parent
+                / "payloads"
+                / f"fulcio-github-actions-{number}.cose"
+            )
+            statement = path.read_bytes()
+            submission = client.submit_signed_statement_wait_for_commit(statement)
+            verify.verify_statement_receipt(
+                submission.response_bytes, trust_store, statement
+            )
+
+        with service_error(
+            "PolicyFailed: Policy was not met: Untrusted Fulcio CA or OIDC issuer"
+        ):
+            client.submit_signed_statement_wait_for_commit(signed_statement())
 
     @pytest.mark.parametrize("lang", ["js", "rego"])
     def test_ietf_didx509_policy(
