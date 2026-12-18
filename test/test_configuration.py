@@ -8,7 +8,7 @@ import os.path
 import subprocess
 from hashlib import sha256
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import cbor2
 import pycose
@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.serialization import (
 )
 from pycose.keys.cosekey import CoseKey
 
-from pyscitt import crypto
+from pyscitt import crypto, verify
 from pyscitt.client import Client
 
 from . import policies
@@ -109,6 +109,72 @@ class TestPolicyEngine:
             )
 
         return f
+
+    @staticmethod
+    def fulcio_policy(repository: str | None = None):
+        issuer = (
+            "did:x509:0:sha256:O6e2zE6VRp1NM0tJyyV62FNwdvqEsMqH_07P5qVGgME"
+            "::fulcio:issuer:https%3A%2F%2Ftoken.actions.githubusercontent.com"
+        )
+        if repository is not None:
+            issuer += f"::fulcio:source-repository-uri:{quote(repository, safe='')}"
+        policy = f"""export function apply(phdr) {{
+            return phdr.cwt?.iss === '{issuer}'
+                ? true : 'Untrusted Fulcio identity';
+        }}"""
+        return {"policy": {"policyScript": policy}}
+
+    def test_fulcio_github_actions(
+        self, client: Client, configure_service, trust_store, signed_statement
+    ):
+        configure_service(self.fulcio_policy())
+
+        # Signed by https://github.com/achamayou/scitt-ccf-ledger/actions/runs/50260168304
+        for number in (1, 2):
+            path = (
+                Path(__file__).parent
+                / "payloads"
+                / f"fulcio-github-actions-{number}.cose"
+            )
+            statement = path.read_bytes()
+            submission = client.submit_signed_statement_wait_for_commit(statement)
+            verify.verify_statement_receipt(
+                submission.response_bytes, trust_store, statement
+            )
+
+        with service_error(
+            "PolicyFailed: Policy was not met: Untrusted Fulcio identity"
+        ):
+            client.submit_signed_statement_wait_for_commit(signed_statement())
+
+    def test_fulcio_github_actions_repository(
+        self, client: Client, configure_service, trust_store
+    ):
+        # Signed by https://github.com/achamayou/scitt-ccf-ledger/actions/runs/50261230170
+        payloads = Path(__file__).parent / "payloads"
+        statement = (payloads / "fulcio-github-actions-repository.cose").read_bytes()
+        configure_service(
+            self.fulcio_policy("https://github.com/achamayou/scitt-ccf-ledger")
+        )
+        submission = client.submit_signed_statement_wait_for_commit(statement)
+        verify.verify_statement_receipt(
+            submission.response_bytes, trust_store, statement
+        )
+
+        # The same repository signed this one, but its DID omits the repository constraint.
+        issuer_only = (payloads / "fulcio-github-actions-1.cose").read_bytes()
+        with service_error(
+            "PolicyFailed: Policy was not met: Untrusted Fulcio identity"
+        ):
+            client.submit_signed_statement_wait_for_commit(issuer_only)
+
+        configure_service(
+            self.fulcio_policy("https://github.com/microsoft/scitt-ccf-ledger")
+        )
+        with service_error(
+            "PolicyFailed: Policy was not met: Untrusted Fulcio identity"
+        ):
+            client.submit_signed_statement_wait_for_commit(statement)
 
     @pytest.mark.parametrize("lang", ["js", "rego"])
     def test_ietf_didx509_policy(
