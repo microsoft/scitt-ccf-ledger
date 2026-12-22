@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 ### Upgrade notes
+- CCF 7.0.34 derives governance proposal IDs from the ledger root and the
+  verified COSE `Sig_structure`, rather than the signature bytes. Re-signing
+  identical protected headers and payload is rejected as `ProposalReplay`
+  while the upgraded primary has the corresponding v2 replay-window entry.
+  To intentionally repeat a proposal, use a new `ccf.gov.msg.created_at`
+  timestamp. Proposal IDs remain opaque to clients and the constitution.
+- During a rolling upgrade, older primaries check and record only signature
+  digests. Upgraded primaries cannot detect a different signature for a
+  proposal recorded only in the legacy window; the stronger replay check
+  requires both an upgraded primary and a retained v2 entry.
 - CCF 7.0.33 accepts snapshot receipt maps written by 8.x for rolling-upgrade
   joins, verifying the classical receipt at key `0` and ignoring other
   identities, including PQ. Single COSE snapshot receipts remain accepted.
@@ -40,6 +50,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   `process_id` and `h_ts`. The log message's nested `h_ts` is unchanged.
 
 ### Changes
+- Update CCF to 7.0.34, aligning the six release declarations and both
+  development RPM checksums. Add a focused governance test for exact and
+  re-signed proposal replay rejection and intentional timestamp-based
+  resubmission.
 - Update CCF to 7.0.33, including classical snapshot receipt-map support for
   joins and lower-noise TLS handshake logging. Align the six release
   declarations and both development RPM checksums with the published release.
