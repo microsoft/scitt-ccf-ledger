@@ -1,12 +1,15 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
 
+import base64
 import json
+import random
 import re
 import time
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from email.utils import parsedate_to_datetime
 from enum import Enum
 from http import HTTPStatus
 from typing import (
@@ -39,6 +42,8 @@ CBOR_ERR_TITLE_TAG = -1
 CBOR_ERR_DETAIL_TAG = -2
 
 SCITT_API_VERSION_2026_03_26 = "2026-03-26"
+SCITT_API_VERSION_2027_01_31 = "2027-01-31"
+SCITT_API_VERSIONS = (SCITT_API_VERSION_2026_03_26, SCITT_API_VERSION_2027_01_31)
 
 # How often to ask a node whether it has caught up with a transaction yet.
 NODE_CATCHUP_POLL_INTERVAL = 0.05
@@ -71,6 +76,29 @@ class ServiceError(Exception):
 
     def __str__(self):
         return f"{self.code}: {self.message}"
+
+
+def _problem_text(value: Any) -> str:
+    # RFC 9290 oltext: plain text or tag 38 [language, text, ?direction].
+    if (
+        isinstance(value, cbor2.CBORTag)
+        and value.tag == 38
+        and isinstance(value.value, (tuple, list))
+        and len(value.value) in (2, 3)
+    ):
+        value = value.value[1]
+    if not isinstance(value, str):
+        raise ValueError("Expected problem detail text")
+    return value
+
+
+def _retry_after_seconds(value: str) -> Optional[float]:
+    if value.isascii() and value.isdecimal():
+        return float(value)
+    try:
+        return max(0, parsedate_to_datetime(value).timestamp() - time.time())
+    except (ValueError, OverflowError, OSError):
+        return None
 
 
 SelfClient = TypeVar("SelfClient", bound="BaseClient")
@@ -212,11 +240,9 @@ class BaseClient:
         api_version:
             The api-version query parameter sent with SCITT requests.
             Defaults to SCITT_API_VERSION_2026_03_26.
-            Set to None for legacy behavior. Submissions without waitForCommit
-            (submit_signed_statement and the submit_signed_statement_and_wait*
-            methods) require SCITT_API_VERSION_2026_03_26, as they only accept
-            the 303 See Other response the service returns for it; any other
-            value raises ValueError before the statement is sent.
+            Select SCITT_API_VERSION_2027_01_31 for RFC 10103. Set to None
+            for legacy behavior. Asynchronous submission requires one of
+            the supported SCITT API versions.
         """
 
         # Even though these are passed to the httpx.Client and not used
@@ -270,26 +296,39 @@ class BaseClient:
         values.update(kwargs)
         return self.__class__(**values)
 
-    def _resolve_redirect(self, response: httpx.Response, location: str) -> str:
-        """
-        Resolve a redirect Location against the request URL and check that it
-        is safe to follow.
-
-        Redirects may point at another node (CCF redirects writes to the
-        primary), but must not downgrade the scheme of the client's base URL
-        or embed credentials, as the session's Authorization header and the
-        request body are sent to whatever host is named.
-        """
-        target = response.request.url.join(location)
-        if target.scheme != self.session.base_url.scheme:
+    def _check_target(self, target: httpx.URL) -> None:
+        """Redirects and receipt URLs are used with the session's credentials."""
+        base = self.session.base_url
+        if target.scheme != base.scheme:
             raise ValueError(
-                f"Refusing redirect to {target.scheme} URL; "
-                f"expected {self.session.base_url.scheme}"
+                f"Refusing redirect to {target.scheme} URL; expected {base.scheme}"
             )
         if target.userinfo:
             raise ValueError("Refusing redirect to a URL containing credentials")
         if not target.host:
             raise ValueError("Refusing redirect to a URL without a host")
+        if self.api_version == SCITT_API_VERSION_2027_01_31:
+            # Nodes in the local development cluster listen on distinct ports.
+            local = self.development and (
+                target.host == base.host
+                or {target.host, base.host} <= {"localhost", "127.0.0.1", "::1"}
+            )
+            if not (
+                local
+                or (
+                    (target.host == base.host or target.host.endswith("." + base.host))
+                    and target.port == base.port
+                )
+            ):
+                raise ValueError("Refusing redirect outside the ledger service")
+            if target.path.startswith("/entries"):
+                versions = target.params.get_list("api-version")
+                if versions and versions != [self.api_version]:
+                    raise ValueError("Refusing redirect to a different API version")
+
+    def _resolve_redirect(self, response: httpx.Response, location: str) -> str:
+        target = response.request.url.join(location)
+        self._check_target(target)
         return str(target)
 
     def parse_response_error(self, response: httpx.Response) -> Optional[ServiceError]:
@@ -299,21 +338,50 @@ class BaseClient:
         if response.is_success or response.is_redirect:
             return None
 
-        content_type = response.headers.get("content-type", CT_APPLICATION_JSON)
-        if (
-            content_type == CT_APPLICATION_CBOR
-            or content_type == CT_APPLICATION_COSE
-            or content_type == CT_SCITT_RECEIPT
-            or content_type == CT_SCITT_STATEMENT
-            or content_type == CT_APPLICATION_CBOR_ERROR
-        ):
-            error = cbor2.loads(response.read())
-            return ServiceError(
-                response.headers, error[CBOR_ERR_TITLE_TAG], error[CBOR_ERR_DETAIL_TAG]
-            )
-        else:
+        content_type = response.headers.get("content-type", "").split(";")[0].lower()
+        try:
+            if content_type in (
+                CT_APPLICATION_CBOR,
+                CT_APPLICATION_COSE,
+                CT_SCITT_RECEIPT,
+                CT_SCITT_STATEMENT,
+                CT_APPLICATION_CBOR_ERROR,
+            ):
+                error = cbor2.loads(response.read())
+                return ServiceError(
+                    response.headers,
+                    _problem_text(error[CBOR_ERR_TITLE_TAG]),
+                    _problem_text(error[CBOR_ERR_DETAIL_TAG]),
+                )
             error = response.json()["error"]
             return ServiceError(response.headers, error["code"], error["message"])
+        except (cbor2.CBORDecodeError, KeyError, IndexError, TypeError, ValueError):
+            # Intermediaries need not know the service's error format.
+            return ServiceError(
+                response.headers, f"HTTP {response.status_code}", response.reason_phrase
+            )
+
+    def _wait_before_retry(
+        self, url: str, retry_after: Optional[str], attempt: int, deadline: float
+    ) -> None:
+        if self.api_version == SCITT_API_VERSION_2027_01_31 and httpx.URL(
+            url
+        ).path.startswith("/entries/"):
+            if attempt >= 16:
+                raise ValueError(f"Too many retries for {url}")
+            minimum = _retry_after_seconds(retry_after) if retry_after else None
+            if minimum is None:
+                base = self.wait_time or 0.1
+                wait = random.uniform(0.5, 1.0) * min(5.0, base * 2 ** (attempt - 1))
+            else:
+                wait = max(minimum, self.wait_time or 0)
+        elif self.wait_time is not None:
+            wait = self.wait_time
+        else:
+            wait = int(retry_after or 2)
+        if time.monotonic() + wait > deadline:
+            raise ValueError(f"Too many retries for {url}")
+        time.sleep(wait)
 
     def request(
         self,
@@ -321,6 +389,7 @@ class BaseClient:
         url,
         *,
         retry_on=[],
+        initial_retry_after=None,
         sign_request=False,
         wait_for_confirmation=False,
         follow_redirects=True,
@@ -333,6 +402,9 @@ class BaseClient:
             Each predicate can be one of an HTTP status code, a pair of a status code and a error
             code or a callable that accepts a response object and returns True if the request
             should be retried. If any predicate matches, the request is retried after a short delay.
+
+        initial_retry_after:
+            Retry-After from the registration response, before the first receipt poll.
 
         sign_request:
             Sign the request with the member private key. A key and certificate must have been
@@ -406,9 +478,10 @@ class BaseClient:
             else:
                 raise ValueError("Cannot sign request")
 
-        default_wait_time = 2
         timeout = 30
         deadline = time.monotonic() + timeout
+        if initial_retry_after is not None:
+            self._wait_before_retry(url, initial_retry_after, 1, deadline)
         attempt = 1
         redirects = 0
         max_redirects = 5
@@ -426,20 +499,9 @@ class BaseClient:
                 if location:
                     if response.status_code == 302:
                         # 302 Found is used as a polling pattern (same URL).
-                        # Use Retry-After if present, otherwise default wait.
-                        retry_after = response.headers.get("retry-after")
-                        wait = (
-                            int(retry_after)
-                            if retry_after and self.wait_time is None
-                            else (
-                                self.wait_time
-                                if self.wait_time is not None
-                                else default_wait_time
-                            )
+                        self._wait_before_retry(
+                            url, response.headers.get("retry-after"), attempt, deadline
                         )
-                        if time.monotonic() + wait > deadline:
-                            raise ValueError("Too many retries")
-                        time.sleep(wait)
                         attempt += 1
                     else:
                         redirects += 1
@@ -490,14 +552,9 @@ class BaseClient:
             else:
                 break
 
-            if self.wait_time is not None:
-                wait = self.wait_time
-            else:
-                wait = int(response.headers.get("retry-after", default_wait_time))
-            if time.monotonic() + wait > deadline:
-                raise ValueError("Too many retries")
-
-            time.sleep(wait)
+            self._wait_before_retry(
+                url, response.headers.get("retry-after"), attempt, deadline
+            )
             attempt += 1
 
         if response_error is not None:
@@ -617,6 +674,8 @@ class PendingSubmission:
     """
 
     operation_tx: str
+    receipt_url: Optional[str] = field(default=None, kw_only=True)
+    retry_after: Optional[str] = field(default=None, kw_only=True)
 
 
 @dataclass
@@ -668,16 +727,21 @@ class Client(BaseClient):
         return resp.json()
 
     def get_scitt_keys(self) -> list:
-        resp = self.get("/.well-known/scitt-keys")
+        resp = self.get(
+            "/.well-known/scitt-keys", headers={"Accept": CT_APPLICATION_CBOR}
+        )
         resp.raise_for_status()
         return cbor2.loads(resp.read())
 
     def get_scitt_key(self, kid: Union[str, bytes]) -> dict:
-        # The COSE_Key 'kid' is a bstr (RFC 9052), but the URL path expects its
-        # textual (hex) form, so decode bytes to str when needed.
         if isinstance(kid, bytes):
-            kid = kid.decode()
-        resp = self.get(f"/.well-known/scitt-keys/{kid}")
+            if self.api_version == SCITT_API_VERSION_2027_01_31:
+                kid = base64.urlsafe_b64encode(kid).rstrip(b"=").decode("ascii")
+            else:
+                kid = kid.decode()
+        resp = self.get(
+            f"/.well-known/scitt-keys/{kid}", headers={"Accept": CT_APPLICATION_CBOR}
+        )
         resp.raise_for_status()
         return cbor2.loads(resp.read())
 
@@ -688,28 +752,77 @@ class Client(BaseClient):
         if len(parts) != 2:
             raise ValueError(f"Location header does not contain /entries/: {location}")
         tx = parts[1]
-        if not re.match(r"^\d+\.\d+$", tx):
+        if not re.fullmatch(r"[0-9]+\.[0-9]+", tx):
             raise ValueError(f"Invalid transaction ID in Location header: {tx}")
         return tx
+
+    @staticmethod
+    def _receipt_bytes(response: httpx.Response) -> bytes:
+        media_type = response.headers.get("content-type", "").split(";")[0].lower()
+        if not response.content or media_type not in (
+            CT_APPLICATION_COSE,
+            CT_SCITT_RECEIPT,
+        ):
+            raise ValueError(f"Expected a COSE receipt from {response.request.url}")
+        return response.content
+
+    def _register_rfc10103(
+        self, signed_statement: bytes, *, wait_for_commit: bool
+    ) -> PendingSubmission:
+        response = self.post(
+            "/entries",
+            params={"waitForCommit": "true"} if wait_for_commit else None,
+            headers={
+                "Content-Type": CT_APPLICATION_COSE,
+                "Accept": f"{CT_APPLICATION_COSE}, {CT_APPLICATION_CBOR}",
+            },
+            content=signed_statement,
+            follow_redirects=False,
+        )
+        location = response.headers.get("location")
+        tx_header = response.headers.get(CCF_TX_ID_HEADER)
+        if response.status_code not in (HTTPStatus.CREATED, HTTPStatus.ACCEPTED):
+            raise ValueError(f"Unexpected POST /entries status: {response.status_code}")
+        if not location or (
+            response.status_code == HTTPStatus.ACCEPTED and response.content
+        ):
+            # Older deployments accept unknown versions as legacy writes.
+            # Never retry the POST: it may already have registered the entry.
+            raise ValueError(
+                f"Expected RFC 10103 registration, got {response.status_code} "
+                f"with Location {location!r}, transaction {tx_header!r}"
+            )
+        target = response.request.url.join(location)
+        self._check_target(target)
+        tx = self._extract_tx_from_location(target.path)
+        if (
+            target.path != f"/entries/{tx}"
+            or target.fragment
+            or (tx_header is not None and tx_header != tx)
+        ):
+            raise ValueError(
+                f"Invalid receipt Location for transaction {tx_header!r}: {target}"
+            )
+
+        if response.status_code == HTTPStatus.CREATED:
+            return Submission(
+                tx, tx, self._receipt_bytes(response), False, receipt_url=str(target)
+            )
+        return PendingSubmission(
+            tx, receipt_url=str(target), retry_after=response.headers.get("retry-after")
+        )
 
     def submit_signed_statement(
         self,
         signed_statement: bytes,
     ) -> PendingSubmission:
-        """
-        Submit a signed statement asynchronously.
-
-        Per SCRAPI v09, POST /entries returns 303 See Other with a Location
-        header pointing to /entries/{txid}. The txid is extracted from the
-        Location header.
-
-        The service only returns 303 for SCITT_API_VERSION_2026_03_26, so any
-        other api_version is rejected before the statement is sent.
-        """
+        """Register without waiting. Pass the result to wait_for_entry to poll."""
+        if self.api_version == SCITT_API_VERSION_2027_01_31:
+            return self._register_rfc10103(signed_statement, wait_for_commit=False)
         if self.api_version != SCITT_API_VERSION_2026_03_26:
             raise ValueError(
-                "Asynchronous submission requires "
-                f"api_version={SCITT_API_VERSION_2026_03_26}, got {self.api_version}"
+                f"Asynchronous submission requires api_version in {SCITT_API_VERSIONS}, "
+                f"got {self.api_version}"
             )
         headers = {"Content-Type": CT_APPLICATION_COSE}
         resp = self.post(
@@ -729,32 +842,27 @@ class Client(BaseClient):
         self,
         signed_statement: bytes,
     ) -> Submission:
-        """
-        Submit a signed statement and wait for the transparent statement.
-
-        Per SCRAPI v09, POST /entries returns 303, then polling
-        GET /entries/{txid} returns 302 while running and 200 with the
-        receipt when committed.
-        """
-        tx = self.submit_signed_statement(signed_statement).operation_tx
-        self.wait_for_entry(tx)
-        statement = self.get_transparent_statement(tx)
-        return Submission(tx, tx, statement, False)
+        """Submit a signed statement and wait for the transparent statement."""
+        submission = self.submit_signed_statement_and_wait_for_receipt(signed_statement)
+        statement = self.get_transparent_statement(submission.tx)
+        return Submission(
+            submission.operation_tx,
+            submission.tx,
+            statement,
+            True,
+            receipt_url=submission.receipt_url,
+        )
 
     def submit_signed_statement_and_wait_for_receipt(
         self,
         signed_statement: bytes,
     ) -> Submission:
-        """
-        Submit a signed statement and wait for the receipt.
-
-        Per SCRAPI v09, POST /entries returns 303, then polling
-        GET /entries/{txid} returns 302 while running and 200 with the
-        receipt when committed.
-        """
-        tx = self.submit_signed_statement(signed_statement).operation_tx
-        receipt = self.wait_for_entry(tx)
-        return Submission(tx, tx, receipt, False)
+        """Submit a signed statement and wait for its receipt."""
+        pending = self.submit_signed_statement(signed_statement)
+        tx = pending.operation_tx
+        return Submission(
+            tx, tx, self.wait_for_entry(pending), False, receipt_url=pending.receipt_url
+        )
 
     def submit_signed_statement_wait_for_commit(
         self,
@@ -763,10 +871,18 @@ class Client(BaseClient):
         """
         Submit a signed statement and wait for global commit.
 
-        This sets `waitForCommit=true` on POST /entries, so the
-        response is deferred until consensus reaches a terminal state and
-        returns the COSE receipt directly in the response body.
+        Request an inline receipt with `waitForCommit=true`. If CCF forwards
+        the write and returns a pending registration, poll its receipt instead.
         """
+        if self.api_version == SCITT_API_VERSION_2027_01_31:
+            pending = self._register_rfc10103(signed_statement, wait_for_commit=True)
+            return Submission(
+                "",
+                pending.operation_tx,
+                self.wait_for_entry(pending),
+                False,
+                receipt_url=pending.receipt_url,
+            )
         headers = {"Content-Type": CT_APPLICATION_COSE}
         resp = self.post(
             "/entries",
@@ -779,16 +895,37 @@ class Client(BaseClient):
         receipt = resp.content
         return Submission("", tx, receipt, False)
 
-    def wait_for_entry(self, tx: str) -> bytes:
-        """
-        Poll GET /entries/{txid} per SCRAPI v09 section 2.4.
+    def wait_for_entry(self, tx: Union[str, PendingSubmission]) -> bytes:
+        """Resolve a registration or transaction ID to its receipt."""
+        if isinstance(tx, Submission) and not tx.is_receipt_embedded:
+            return tx.response_bytes
+        pending = tx if isinstance(tx, PendingSubmission) else PendingSubmission(tx)
+        url = f"/entries/{pending.operation_tx}"
+        if self.api_version == SCITT_API_VERSION_2027_01_31:
+            if pending.receipt_url:
+                # The pending result may have come from another client.
+                target = httpx.URL(pending.receipt_url)
+                self._check_target(target)
+                if target.path != url or target.fragment:
+                    raise ValueError("Receipt location does not match the registration")
+                url = pending.receipt_url
+            resp = self.get(
+                url,
+                headers={"Accept": CT_APPLICATION_COSE},
+                follow_redirects=False,
+                initial_retry_after=pending.retry_after,
+                retry_on=[
+                    HTTPStatus.NO_CONTENT,
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    HTTPStatus.SERVICE_UNAVAILABLE,
+                ],
+            )
+            if resp.status_code != HTTPStatus.OK:
+                raise ValueError(f"Unexpected receipt status: {resp.status_code}")
+            return self._receipt_bytes(resp)
 
-        302 Found (transaction still pending) is handled automatically by
-        the request method's redirect logic.
-        Returns the COSE receipt when the server responds with 200 OK.
-        """
         resp = self.get(
-            f"/entries/{tx}",
+            url,
             retry_on=[
                 HTTPStatus.TOO_MANY_REQUESTS.value,
                 HTTPStatus.SERVICE_UNAVAILABLE.value,
@@ -798,13 +935,14 @@ class Client(BaseClient):
         return resp.content
 
     def get_claim(self, tx: str) -> bytes:
-        response = self.get_historical(f"/entries/{tx}")
-        return response.content
+        return self.get_receipt(tx)
 
     def get_receipt(self, tx: str) -> bytes:
         """
         Get a receipt from the ledger.
         """
+        if self.api_version == SCITT_API_VERSION_2027_01_31:
+            return self.wait_for_entry(tx)
         response = self.get_historical(f"/entries/{tx}")
         return response.content
 
@@ -812,7 +950,20 @@ class Client(BaseClient):
         """
         Get a transparent statement from the ledger.
         """
-        response = self.get_historical(f"/entries/{tx}/statement")
+        path = f"/entries/{tx}/statement"
+        if self.api_version == SCITT_API_VERSION_2027_01_31:
+            # The receipt is resolved on the primary, but a statement read
+            # can reach a replica that has not applied the registration yet.
+            response = self.get_historical(
+                path,
+                headers={"Accept": CT_SCITT_STATEMENT},
+                retry_on=[
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    (HTTPStatus.SERVICE_UNAVAILABLE, "TransactionPendingOrUnknown"),
+                ],
+            )
+        else:
+            response = self.get_historical(path)
         return response.content
 
     def wait_for_network_open(self):

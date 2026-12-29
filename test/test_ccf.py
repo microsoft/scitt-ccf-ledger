@@ -1,5 +1,6 @@
 # Copyright (c) Microsoft Corporation.
 # Licensed under the MIT License.
+import base64
 import json
 import subprocess
 from hashlib import sha256
@@ -15,10 +16,12 @@ from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from jwcrypto import jwk
 
 from pyscitt import crypto
-from pyscitt.client import Client, ServiceError
+from pyscitt.client import SCITT_API_VERSION_2027_01_31, Client, ServiceError
 from pyscitt.verify import (
     DynamicTrustStore,
     DynamicTrustStoreClient,
+    StaticTrustStore,
+    verify_statement_receipt,
     verify_transparent_statement,
 )
 
@@ -221,9 +224,8 @@ def test_recovery(client, cert_authority, restart_service, configure_service):
     first_signed_statement = crypto.sign_json_statement(
         identity, {"foo": "bar"}, cwt=True
     )
-    first_transparent_statement = client.submit_signed_statement_and_wait(
-        first_signed_statement
-    ).response_bytes
+    first = client.submit_signed_statement_and_wait(first_signed_statement)
+    first_transparent_statement = first.response_bytes
 
     old_network = client.get("/node/network").json()
     assert old_network["recovery_count"] == 0
@@ -255,6 +257,21 @@ def test_recovery(client, cert_authority, restart_service, configure_service):
     assert len(keys) == 2
     assert old_cose_key in keys
     assert new_cose_key in keys
+
+    rfc_client = client.replace(api_version=SCITT_API_VERSION_2027_01_31)
+    for key in (old_cose_key, new_cose_key):
+        kid = key[2]
+        alias = base64.urlsafe_b64encode(kid).rstrip(b"=").decode("ascii")
+        assert rfc_client.get_scitt_key(kid.decode("ascii")) == key
+        assert rfc_client.get_scitt_key(alias) == key
+        assert rfc_client.get_scitt_key(kid) == key
+        with pytest.raises(ServiceError, match="No such key"):
+            client.get_scitt_key(alias)
+    verify_statement_receipt(
+        rfc_client.get_receipt(first.tx),
+        StaticTrustStore(cose_keys=rfc_client.get_scitt_keys()),
+        first_signed_statement,
+    )
 
     dynamic_trust_store = DynamicTrustStore(
         client=DynamicTrustStoreClient(forced_httpclient=client.session),

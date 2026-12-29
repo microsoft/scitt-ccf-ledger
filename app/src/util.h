@@ -16,21 +16,29 @@
 
 namespace scitt
 {
-  /**
-   * Returns true if the request includes the SCRAPI v9 api-version.
-   * Used to gate SCRAPI v9 behavior and preserve backward compatibility
-   * for older clients. Unknown or absent api-version values are treated
-   * as legacy.
-   */
-  template <typename ContextT>
-  bool is_scrapi_v9(const ContextT& ctx)
+  inline ApiVersion api_version(const ccf::http::ParsedQuery& query)
   {
-    const auto parsed_query =
-      ccf::http::parse_query(ctx.rpc_ctx->get_request_query());
-    auto it = parsed_query.find("api-version");
-    return it != parsed_query.end() &&
-      it->second == SCITT_API_VERSION_2026_03_26;
+    const auto it = query.find("api-version");
+    if (it != query.end())
+    {
+      if (it->second == SCITT_API_VERSION_2027_01_31)
+      {
+        return ApiVersion::Rfc10103;
+      }
+      if (it->second == SCITT_API_VERSION_2026_03_26)
+      {
+        return ApiVersion::ScrapiV09;
+      }
+    }
+    // Missing and unrecognized versions have always used /operations.
+    return ApiVersion::Legacy;
   }
+
+  inline ApiVersion api_version(const ccf::RpcContext& ctx)
+  {
+    return api_version(ccf::http::parse_query(ctx.get_request_query()));
+  }
+
   const static ccf::crypto::EntropyPtr ENTROPY = ccf::crypto::get_entropy();
 
   template <typename T, typename U>

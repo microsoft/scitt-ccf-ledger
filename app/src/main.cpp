@@ -37,6 +37,7 @@
 #include <iomanip>
 #include <map>
 #include <openssl/evp.h>
+#include <regex>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -90,6 +91,8 @@ namespace scitt
   {
   private:
     std::unique_ptr<verifier::Verifier> verifier = nullptr;
+    static constexpr auto get_entry_receipt_path = "/entries/{txid}";
+    ccf::endpoints::EndpointPtr resolve_receipt;
 
     /**
      * Create an endpoint with a default locally committed handler.
@@ -157,6 +160,7 @@ namespace scitt
       auto register_signed_statement = [this, &context_](EndpointContext& ctx) {
         const auto parsed_query =
           ccf::http::parse_query(ctx.rpc_ctx->get_request_query());
+        const auto version = api_version(parsed_query);
         bool wait_for_commit = false;
         std::string error_reason;
         if (
@@ -164,13 +168,32 @@ namespace scitt
             parsed_query, "waitForCommit", wait_for_commit, error_reason) &&
           parsed_query.find("waitForCommit") != parsed_query.end())
         {
+          if (version == ApiVersion::Rfc10103)
+          {
+            throw BadRequestCborError(
+              errors::QueryParameterError, error_reason);
+          }
           throw BadRequestJsonError(errors::QueryParameterError, error_reason);
         }
-        const bool scrapi = is_scrapi_v9(ctx);
+
+        if (version == ApiVersion::Rfc10103)
+        {
+          // Use the service's public authority, not the Host of a particular
+          // node, for the receipt URL. Check it before accepting the write.
+          auto issuer = service_issuer(context_);
+          static const std::regex authority(
+            R"(([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?)");
+          if (!std::regex_match(issuer, authority))
+          {
+            throw InternalCborError("Invalid receipt issuer authority");
+          }
+          get_app_data(ctx.rpc_ctx).receipt_issuer = std::move(issuer);
+        }
+
         if (wait_for_commit)
         {
           ctx.rpc_ctx->set_consensus_committed_function(
-            [&context_, scrapi](ccf::endpoints::CommittedTxInfo& info) {
+            [&context_, version](ccf::endpoints::CommittedTxInfo& info) {
               auto host =
                 info.rpc_ctx->get_request_header(ccf::http::headers::HOST);
               if (info.status == ccf::FinalTxStatus::Invalid)
@@ -191,6 +214,14 @@ namespace scitt
                 ccf::endpoints::build_receipt_for_committed_tx(context_, info);
               if (receipt == nullptr)
               {
+                if (version == ApiVersion::Rfc10103)
+                {
+                  info.rpc_ctx->set_response_header(
+                    ccf::http::headers::CONTENT_TYPE,
+                    cbor::CBOR_ERROR_CONTENT_TYPE);
+                  info.rpc_ctx->set_response_body(cbor::cbor_error(
+                    errors::InternalError, "Failed to build receipt"));
+                }
                 return;
               }
 
@@ -199,11 +230,12 @@ namespace scitt
               info.rpc_ctx->set_response_status(HTTP_STATUS_CREATED);
               info.rpc_ctx->set_response_header(
                 ccf::http::headers::CONTENT_TYPE,
-                scrapi ? CT_SCITT_RECEIPT :
-                         ccf::http::headervalues::contenttype::COSE);
+                version == ApiVersion::ScrapiV09 ?
+                  CT_SCITT_RECEIPT :
+                  ccf::http::headervalues::contenttype::COSE);
               info.rpc_ctx->set_response_header(
                 ccf::http::headers::CCF_TX_ID, info.tx_id.to_str());
-              if (host.has_value())
+              if (version != ApiVersion::Rfc10103 && host.has_value())
               {
                 info.rpc_ctx->set_response_header(
                   ccf::http::headers::LOCATION,
@@ -368,7 +400,6 @@ namespace scitt
             consensus, view, seqno, error_reason);
         };
 
-      static constexpr auto get_entry_receipt_path = "/entries/{txid}";
       auto get_entry_receipt =
         [](
           EndpointContext& ctx,
@@ -378,8 +409,14 @@ namespace scitt
 
           auto* entries = historical_tx.template ro<EntryTable>(ENTRY_TABLE);
           auto entry = entries->get();
+          const auto version = api_version(*ctx.rpc_ctx);
           if (!entry.has_value())
           {
+            if (version == ApiVersion::Rfc10103)
+            {
+              throw NotFoundCborError(
+                "Not Found", "The transaction is not a registration.");
+            }
             throw BadRequestCborError(
               errors::InvalidInput,
               fmt::format(
@@ -393,17 +430,22 @@ namespace scitt
           ctx.rpc_ctx->set_response_body(cose_receipt);
           ctx.rpc_ctx->set_response_header(
             ccf::http::headers::CONTENT_TYPE,
-            is_scrapi_v9(ctx) ? CT_SCITT_RECEIPT :
-                                ccf::http::headervalues::contenttype::COSE);
+            version == ApiVersion::ScrapiV09 ?
+              CT_SCITT_RECEIPT :
+              ccf::http::headervalues::contenttype::COSE);
         };
 
-      /**
-       * Resolve Receipt / Query Registration Status, 2.4 and 2.5 in
-       * https://datatracker.ietf.org/doc/draft-ietf-scitt-scrapi/
-       *
-       * Returns 302 Found if the transaction is still pending,
-       * or 200 OK with the COSE receipt when committed.
-       */
+      // Only RFC 10103 needs an authoritative distinction between an
+      // unknown entry and one still being registered.
+      resolve_receipt = std::make_shared<ccf::endpoints::Endpoint>(
+        make_endpoint(
+          get_entry_receipt_path,
+          HTTP_GET,
+          historical::resolve_receipt(get_entry_receipt, state_cache, *this),
+          read_authn_policy)
+          .set_redirection_strategy(
+            ccf::endpoints::RedirectionStrategy::ToPrimary));
+
       make_endpoint(
         get_entry_receipt_path,
         HTTP_GET,
@@ -453,8 +495,9 @@ namespace scitt
           ctx.rpc_ctx->set_response_body(statement);
           ctx.rpc_ctx->set_response_header(
             ccf::http::headers::CONTENT_TYPE,
-            is_scrapi_v9(ctx) ? CT_SCITT_STATEMENT :
-                                ccf::http::headervalues::contenttype::COSE);
+            api_version(*ctx.rpc_ctx) != ApiVersion::Legacy ?
+              CT_SCITT_STATEMENT :
+              ccf::http::headervalues::contenttype::COSE);
         };
 
       /**
@@ -475,6 +518,20 @@ namespace scitt
       register_service_endpoints(context, *this);
 
       register_operations_endpoints(*this, read_authn_policy);
+    }
+
+    ccf::endpoints::EndpointDefinitionPtr find_endpoint(
+      ccf::kv::Tx& tx, ccf::RpcContext& rpc_ctx) override
+    {
+      auto endpoint = ccf::UserEndpointRegistry::find_endpoint(tx, rpc_ctx);
+      if (
+        endpoint && endpoint->dispatch.uri_path == get_entry_receipt_path &&
+        endpoint->dispatch.verb == HTTP_GET &&
+        api_version(rpc_ctx) == ApiVersion::Rfc10103)
+      {
+        return resolve_receipt;
+      }
+      return endpoint;
     }
 
     /**

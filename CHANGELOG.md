@@ -32,14 +32,13 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Fluentd drop reports now use structured `key=value` fields and are limited
   to one per `drop_report_interval` (default `1min`) per collector. Update
   log-based alerts that expect the old `Dropped N trace events` message.
-- CCF 7.0.29 validates `accepted_endpoints` regular expressions at startup,
-  including with `--check`; invalid patterns now prevent nodes from starting.
-- Deployments using CCF's experimental Fluentd exporter must rename
-  `observability.fluentd[].queue_capacity` to `max_queued_records`; the old key
-  is ignored. Collectors must read envelope fields `pid` and `m_ts` instead of
-  `process_id` and `h_ts`. The log message's nested `h_ts` is unchanged.
 
 ### Changes
+- Add opt-in SCITT `api-version=2027-01-31` for [RFC 10103](docs/scitt.md#api)
+  registration, receipt polling and key discovery. pyscitt 0.18.0 supports
+  `Client(url, api_version="2027-01-31")` and `scitt submit --api-version
+  2027-01-31`. The default remains `2026-03-26`; unversioned requests keep
+  the legacy operations protocol.
 - Update CCF to 7.0.33, including classical snapshot receipt-map support for
   joins and lower-noise TLS handshake logging. Align the six release
   declarations and both development RPM checksums with the published release.
@@ -51,6 +50,17 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 - Update CCF to 7.0.31, including fencing local writes, signatures and snapshot
   evidence against primary step-down, snapshot receipt rollback fixes, and
   graceful handling of repeated shutdown signals.
+
+## [0.22.0]
+### Upgrade notes
+- CCF 7.0.29 validates `accepted_endpoints` regular expressions at startup,
+  including with `--check`; invalid patterns now prevent nodes from starting.
+- Deployments using CCF's experimental Fluentd exporter must rename
+  `observability.fluentd[].queue_capacity` to `max_queued_records`; the old key
+  is ignored. Collectors must read envelope fields `pid` and `m_ts` instead of
+  `process_id` and `h_ts`. The log message's nested `h_ts` is unchanged.
+
+### Changes
 - Update CCF to 7.0.30, including QuickJS stack, execution-time and direct-eval
   fixes, faster committed ledger chunk lookups, and availability of chunks
   committed during recovery as soon as the recovered service opens.
@@ -594,7 +604,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 ### Added
 - Initial release.
 
-[Unreleased]: https://github.com/microsoft/scitt-ccf-ledger/compare/0.21.0...HEAD
+[Unreleased]: https://github.com/microsoft/scitt-ccf-ledger/compare/0.22.0...HEAD
+[0.22.0]: https://github.com/microsoft/scitt-ccf-ledger/compare/0.21.0...0.22.0
 [0.21.0]: https://github.com/microsoft/scitt-ccf-ledger/compare/0.20.1...0.21.0
 [0.20.1]: https://github.com/microsoft/scitt-ccf-ledger/compare/0.20.0...0.20.1
 [0.20.0]: https://github.com/microsoft/scitt-ccf-ledger/compare/0.19.0...0.20.0

@@ -8,9 +8,11 @@
 #include "json_adapter.h"
 #include "signature_algorithms.h"
 #include "utf8.h"
+#include "util.h"
 
 #include <ccf/base_endpoint_registry.h>
 #include <ccf/cose_signatures_config_interface.h>
+#include <ccf/crypto/base64.h>
 #include <ccf/crypto/cose_key.h>
 #include <ccf/crypto/verifier.h>
 #include <ccf/endpoint.h>
@@ -32,6 +34,17 @@ namespace scitt
   {
     auto der = key->public_key_der();
     return ccf::crypto::Sha256Hash(der).hex_str();
+  }
+
+  static std::string service_issuer(ccf::AbstractNodeContext& context)
+  {
+    auto subsystem =
+      context.get_subsystem<ccf::cose::AbstractCOSESignaturesConfig>();
+    if (!subsystem)
+    {
+      throw InternalCborError("COSE signatures subsystem not available");
+    }
+    return subsystem->get_cose_signatures_config().issuer;
   }
 
   /**
@@ -111,17 +124,11 @@ namespace scitt
 
     auto get_transparency_config =
       [&](ccf::endpoints::ReadOnlyEndpointContext& ctx) {
-        auto subsystem =
-          context.get_subsystem<ccf::cose::AbstractCOSESignaturesConfig>();
-        if (!subsystem)
-        {
-          throw InternalCborError("COSE signatures subsystem not available");
-        }
-        auto cfg = subsystem->get_cose_signatures_config();
+        auto issuer = service_issuer(context);
 
         nlohmann::json config;
-        config["issuer"] = cfg.issuer;
-        config["jwks_uri"] = fmt::format("https://{}/jwks", cfg.issuer);
+        config["issuer"] = issuer;
+        config["jwks_uri"] = fmt::format("https://{}/jwks", issuer);
         ctx.rpc_ctx->set_response_status(HTTP_STATUS_OK);
         ctx.rpc_ctx->set_response_header(
           ccf::http::headers::CONTENT_TYPE,
@@ -248,14 +255,14 @@ namespace scitt
       .set_redirection_strategy(ccf::endpoints::RedirectionStrategy::None)
       .install();
 
-    /**
-     * See Section 2.2 of draft-ietf-scitt-scrapi-09.
-     * Returns a single trusted service key by kid value
-     * as a COSE_Key in application/cbor format.
-     */
+    // RFC 10103 section 2.2 also accepts unpadded base64url of the kid
+    // bytes, not of the underlying digest. The 64-byte hex IDs and their
+    // 86-byte aliases are disjoint.
     auto get_scitt_key_by_kid =
       [&](ccf::endpoints::ReadOnlyEndpointContext& ctx) {
         auto kid_value = ctx.rpc_ctx->get_request_path_params().at("kid_value");
+        const bool accept_base64url =
+          api_version(*ctx.rpc_ctx) == ApiVersion::Rfc10103;
 
         auto network_identity =
           context.get_subsystem<ccf::NetworkIdentitySubsystemInterface>();
@@ -273,7 +280,11 @@ namespace scitt
         for (const auto& [seq_no, key] : trusted_keys)
         {
           auto kid = kid_from_key(key);
-          if (kid == kid_value)
+          if (
+            kid == kid_value ||
+            (accept_base64url &&
+             ccf::crypto::b64url_from_raw({kid.begin(), kid.end()}, false) ==
+               kid_value))
           {
             // Return a single COSE Key (map), not a COSE Key Set (array)
             // per Section 2.2 of draft-ietf-scitt-scrapi-09

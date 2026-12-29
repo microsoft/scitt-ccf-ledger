@@ -17,7 +17,7 @@ from pyscitt.cli.governance import (
     SCITT_CONSTITUTION_MARKER_START,
 )
 from pyscitt.cli.main import main
-from pyscitt.client import Client
+from pyscitt.client import SCITT_API_VERSION_2027_01_31, Client
 from pyscitt.governance import ProposalNotAccepted
 from pyscitt.receipt import decode_inclusion_proofs
 
@@ -152,7 +152,12 @@ def test_extract_payload_from_cose(run, tmp_path: Path):
     assert claims.get("foo") == "bar"
 
 
-def test_submit_wait_for_commit(run, tmp_path, cert_authority, configure_service):
+@pytest.mark.parametrize(
+    "version_args", [[], ["--api-version", SCITT_API_VERSION_2027_01_31]]
+)
+def test_submit_wait_for_commit(
+    run, tmp_path, cert_authority, configure_service, version_args
+):
     """
     Test the CLI submit command with --wait-for-commit flag.
     This uses the synchronous flow (POST /entries?waitForCommit=true)
@@ -178,6 +183,7 @@ def test_submit_wait_for_commit(run, tmp_path, cert_authority, configure_service
     run(
         "submit",
         cose_path,
+        *version_args,
         "--transparent-statement",
         output_path,
         "--wait-for-commit",
@@ -193,7 +199,12 @@ def test_submit_wait_for_commit(run, tmp_path, cert_authority, configure_service
     assert msg is not None
 
 
-def test_submit_default_async_flow(run, tmp_path, cert_authority, configure_service):
+@pytest.mark.parametrize(
+    "version_args", [[], ["--api-version", SCITT_API_VERSION_2027_01_31]]
+)
+def test_submit_default_async_flow(
+    run, tmp_path, cert_authority, configure_service, version_args
+):
     """
     Test the CLI submit command without --wait-for-commit (default).
     This uses the async flow (POST /entries → poll → receipt)
@@ -219,6 +230,7 @@ def test_submit_default_async_flow(run, tmp_path, cert_authority, configure_serv
     run(
         "submit",
         cose_path,
+        *version_args,
         "--transparent-statement",
         output_path,
         with_service_url=True,
@@ -231,6 +243,23 @@ def test_submit_default_async_flow(run, tmp_path, cert_authority, configure_serv
     # Verify the output is valid COSE
     msg = crypto.decode_cose_sign1(receipt_bytes)
     assert msg is not None
+
+
+def test_rfc10103_skip_confirmation(run, configure_service, service_url, capsys):
+    configure_service(
+        {"policy": {"policyScript": "export function apply() { return true; }"}}
+    )
+    run(
+        "submit",
+        "test/payloads/cts-hashv-cwtclaims-b64url.cose",
+        "--api-version",
+        SCITT_API_VERSION_2027_01_31,
+        "--skip-confirmation",
+        with_service_url=True,
+    )
+    output = capsys.readouterr().out
+    assert f"receipt URL: {service_url}/entries/" in output
+    assert "?api-version=2027-01-31" in output
 
 
 @pytest.fixture
