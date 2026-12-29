@@ -17,9 +17,10 @@ from pyscitt.cli.governance import (
     SCITT_CONSTITUTION_MARKER_START,
 )
 from pyscitt.cli.main import main
-from pyscitt.client import Client
+from pyscitt.client import SCITT_API_VERSIONS, Client
 from pyscitt.governance import ProposalNotAccepted
 from pyscitt.receipt import decode_inclusion_proofs
+from pyscitt.verify import verify_statement_receipt, verify_transparent_statement
 
 from .infra.assertions import service_error
 from .infra.generate_cacert import generate_ca_cert_and_key
@@ -152,12 +153,8 @@ def test_extract_payload_from_cose(run, tmp_path: Path):
     assert claims.get("foo") == "bar"
 
 
-def test_submit_wait_for_commit(run, tmp_path, cert_authority, configure_service):
-    """
-    Test the CLI submit command with --wait-for-commit flag.
-    This uses the synchronous flow (POST /entries?waitForCommit=true)
-    and saves the receipt to the --transparent-statement output path.
-    """
+@pytest.fixture
+def signed_statement_path(tmp_path, cert_authority, configure_service) -> Path:
     identity = cert_authority.create_identity(
         alg="ES256", kty="ec", ec_curve="P-256", add_eku="2.999"
     )
@@ -172,65 +169,69 @@ def test_submit_wait_for_commit(run, tmp_path, cert_authority, configure_service
     signed_statement = crypto.sign_json_statement(identity, {"foo": "bar"}, cwt=True)
     cose_path = tmp_path / "statement.cose"
     cose_path.write_bytes(signed_statement)
+    return cose_path
 
+
+@pytest.mark.parametrize("api_version", ["legacy", *SCITT_API_VERSIONS])
+def test_submit_wait_for_commit(
+    run, tmp_path, signed_statement_path, trust_store, api_version
+):
+    """Blocking submission saves a standalone receipt for the input statement."""
     output_path = tmp_path / "receipt.cose"
 
     run(
         "submit",
-        cose_path,
+        signed_statement_path,
+        "--api-version",
+        api_version,
         "--transparent-statement",
         output_path,
         "--wait-for-commit",
         with_service_url=True,
     )
 
-    assert output_path.exists()
-    receipt_bytes = output_path.read_bytes()
-    assert len(receipt_bytes) > 0
-
-    # Verify the output is valid COSE
-    msg = crypto.decode_cose_sign1(receipt_bytes)
-    assert msg is not None
-
-
-def test_submit_default_async_flow(run, tmp_path, cert_authority, configure_service):
-    """
-    Test the CLI submit command without --wait-for-commit (default).
-    This uses the async flow (POST /entries → poll → receipt)
-    and saves the transparent statement to the --transparent-statement output path.
-    """
-    identity = cert_authority.create_identity(
-        alg="ES256", kty="ec", ec_curve="P-256", add_eku="2.999"
-    )
-    configure_service(
-        {
-            "policy": {
-                "policyScript": f'export function apply(phdr) {{ return phdr.cwt.iss === "{identity.issuer}"; }}'
-            }
-        }
+    verify_statement_receipt(
+        output_path.read_bytes(), trust_store, signed_statement_path.read_bytes()
     )
 
-    signed_statement = crypto.sign_json_statement(identity, {"foo": "bar"}, cwt=True)
-    cose_path = tmp_path / "statement.cose"
-    cose_path.write_bytes(signed_statement)
 
+@pytest.mark.parametrize("api_version", ["legacy", *SCITT_API_VERSIONS])
+def test_submit_default_async_flow(
+    run, tmp_path, signed_statement_path, trust_store, api_version
+):
+    """Async submission saves the signed statement with its receipt embedded."""
     output_path = tmp_path / "transparent_statement.cose"
 
     run(
         "submit",
-        cose_path,
+        signed_statement_path,
+        "--api-version",
+        api_version,
         "--transparent-statement",
         output_path,
         with_service_url=True,
     )
 
-    assert output_path.exists()
-    receipt_bytes = output_path.read_bytes()
-    assert len(receipt_bytes) > 0
+    verify_transparent_statement(
+        output_path.read_bytes(), trust_store, signed_statement_path.read_bytes()
+    )
 
-    # Verify the output is valid COSE
-    msg = crypto.decode_cose_sign1(receipt_bytes)
-    assert msg is not None
+
+def test_default_submit_returns_rfc10103_receipt_url(
+    run, configure_service, receipt_issuer, capsys
+):
+    configure_service(
+        {"policy": {"policyScript": "export function apply() { return true; }"}}
+    )
+    run(
+        "submit",
+        "test/payloads/cts-hashv-cwtclaims-b64url.cose",
+        "--skip-confirmation",
+        with_service_url=True,
+    )
+    output = capsys.readouterr().out
+    assert f"receipt URL: https://{receipt_issuer}/entries/" in output
+    assert "?api-version=2027-01-31" in output
 
 
 @pytest.fixture

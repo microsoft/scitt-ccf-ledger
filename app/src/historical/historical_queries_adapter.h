@@ -34,13 +34,9 @@ namespace scitt::historical
   using ccf::historical::HistoricalTxStatus;
   using ccf::historical::StatePtr;
 
-  static StatePtr get_historical_entry_state(
-    AbstractStateCache& state_cache,
-    const CheckHistoricalTxStatus& available,
-    EndpointContext& ctx)
+  static ccf::TxID get_entry_id(EndpointContext& ctx)
   {
-    // Extract the requested transaction ID
-    auto tx_id_str = ctx.rpc_ctx->get_request_path_params().at("txid");
+    const auto& tx_id_str = ctx.rpc_ctx->get_request_path_params().at("txid");
     const auto tx_id = ccf::TxID::from_str(tx_id_str);
     if (!tx_id.has_value())
     {
@@ -48,7 +44,15 @@ namespace scitt::historical
         errors::InvalidInput,
         fmt::format("Invalid transaction ID: {}", tx_id_str));
     }
-    ccf::TxID target_tx_id = tx_id.value();
+    return tx_id.value();
+  }
+
+  static StatePtr get_historical_entry_state(
+    AbstractStateCache& state_cache,
+    const CheckHistoricalTxStatus& available,
+    EndpointContext& ctx)
+  {
+    const auto target_tx_id = get_entry_id(ctx);
 
     // Check that the requested transaction ID is available
     {
@@ -131,9 +135,7 @@ namespace scitt::historical
       {
         // Transaction is pending or not yet cached.
         // Check api-version to decide response style.
-        bool scrapi = is_scrapi_v9(ctx);
-
-        if (scrapi)
+        if (api_version(*ctx.rpc_ctx) == ApiVersion::ScrapiV09)
         {
           // SCRAPI v09 section 2.4.1: return 302 Found with Location
           // pointing to the same URL, so the client can retry.
@@ -154,6 +156,44 @@ namespace scitt::historical
           throw;
         }
       }
+    };
+  }
+
+  // RFC 10103 section 2.4. This endpoint runs on the primary: an unknown
+  // ID on a backup can also mean it hasn't received the transaction yet.
+  static EndpointFunction resolve_receipt(
+    const HandleHistoricalQuery& f,
+    AbstractStateCache& state_cache,
+    ccf::BaseEndpointRegistry& registry)
+  {
+    return [f, &state_cache, &registry](EndpointContext& ctx) {
+      const auto id = get_entry_id(ctx);
+      ccf::TxStatus status;
+      if (
+        registry.get_status_for_txid_v1(id.view, id.seqno, status) !=
+        ccf::ApiResult::OK)
+      {
+        throw ServiceUnavailableCborError(
+          errors::InternalError, "Unable to determine registration status.");
+      }
+      if (status == ccf::TxStatus::Unknown || status == ccf::TxStatus::Invalid)
+      {
+        throw NotFoundCborError(
+          "Not Found", fmt::format("No receipt for entry {}.", id.to_str()));
+      }
+      if (status == ccf::TxStatus::Committed)
+      {
+        if (auto state = state_cache.get_state_at(id.seqno, id.seqno))
+        {
+          f(ctx, state);
+          return;
+        }
+      }
+
+      // Awaiting commit or the asynchronous fetch of the signed proof.
+      ctx.rpc_ctx->set_response_status(HTTP_STATUS_NO_CONTENT);
+      ctx.rpc_ctx->set_response_header(
+        ccf::http::headers::CACHE_CONTROL, "no-store");
     };
   }
 }

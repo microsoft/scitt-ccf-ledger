@@ -153,13 +153,8 @@ namespace scitt
    * In this case, it is assumed the handler has set a response body when it set
    * the erroneous status code.
    *
-   * Per SCRAPI v09 section 2.3.2, async registration returns 303 See Other
-   * with Location pointing to /entries/{txid}.
-   *
-   * For backward compatibility with legacy clients (eg. .NET SDK) that expect
-   * 202 Accepted with a CBOR body: if the request does not include
-   * api-version=2026-03-26, the old 202 + CBOR response is
-   * returned with Location: /operations/{txid}.
+   * RFC 10103 returns the receipt location directly. The same headers are
+   * retained if the consensus callback replaces this 202 with a 201.
    */
   static void operation_locally_committed_func(
     ccf::endpoints::CommandEndpointContext& ctx, const ccf::TxID& tx_id)
@@ -169,10 +164,19 @@ namespace scitt
 
     ctx.rpc_ctx->set_response_header(ccf::http::headers::CCF_TX_ID, tx_str);
 
-    // Check if the client requested SCRAPI v09 behavior via api-version.
-    bool scrapi = is_scrapi_v9(ctx);
-
-    if (!scrapi)
+    const auto version = api_version(*ctx.rpc_ctx);
+    if (version == ApiVersion::Rfc10103)
+    {
+      ctx.rpc_ctx->set_response_status(HTTP_STATUS_ACCEPTED);
+      ctx.rpc_ctx->set_response_header(
+        ccf::http::headers::LOCATION,
+        fmt::format(
+          "https://{}/entries/{}?api-version={}",
+          get_app_data(ctx.rpc_ctx).receipt_issuer,
+          tx_str,
+          SCITT_API_VERSION_2027_01_31));
+    }
+    else if (version == ApiVersion::Legacy)
     {
       // Legacy flow: 202 Accepted with CBOR body and Location: /operations/
       GetOperation::Out operation{

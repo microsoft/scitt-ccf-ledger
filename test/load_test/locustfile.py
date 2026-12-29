@@ -16,14 +16,13 @@ import gevent
 from locust import FastHttpUser, events, task
 from locust.runners import MasterRunner, WorkerRunner
 
-CT_COSE = "application/cose"
+from pyscitt.client import SCITT_API_VERSION_DEFAULT
 
-# The api-version selects the SCITT media types of the responses.
-SCITT_API_VERSION = "2026-03-26"
+CT_COSE = "application/cose"
 
 # Submitting with waitForCommit makes POST /entries return once the transaction
 # is committed, so the entry does not have to be polled afterwards.
-SUBMIT_PATH = f"/entries?waitForCommit=true&api-version={SCITT_API_VERSION}"
+SUBMIT_PATH = f"/entries?waitForCommit=true&api-version={SCITT_API_VERSION_DEFAULT}"
 SUBMIT_NAME = "POST /entries"
 
 # File to which a distributed master publishes its bound port for its workers.
@@ -229,7 +228,7 @@ class Submitter(FastHttpUser):
 
         for attempt in range(max_retries):
             with self.client.get(
-                f"/entries/{entry_id}/statement?api-version={SCITT_API_VERSION}",
+                f"/entries/{entry_id}/statement?api-version={SCITT_API_VERSION_DEFAULT}",
                 name="GET /entries/[id]/statement",
                 headers=headers,
                 catch_response=True,

@@ -30,6 +30,8 @@ namespace scitt
     std::optional<std::string> client_request_id;
     std::optional<std::string> error_code;
     timespec start_time;
+
+    std::string receipt_issuer;
   };
 
   static AppData& get_app_data(const std::shared_ptr<ccf::RpcContext>& ctx)

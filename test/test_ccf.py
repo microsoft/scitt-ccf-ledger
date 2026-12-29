@@ -19,6 +19,8 @@ from pyscitt.client import Client, ServiceError
 from pyscitt.verify import (
     DynamicTrustStore,
     DynamicTrustStoreClient,
+    StaticTrustStore,
+    verify_statement_receipt,
     verify_transparent_statement,
 )
 
@@ -221,9 +223,7 @@ def test_recovery(client, cert_authority, restart_service, configure_service):
     first_signed_statement = crypto.sign_json_statement(
         identity, {"foo": "bar"}, cwt=True
     )
-    first_transparent_statement = client.submit_signed_statement_and_wait(
-        first_signed_statement
-    ).response_bytes
+    first = client.submit_signed_statement_and_wait(first_signed_statement)
 
     old_network = client.get("/node/network").json()
     assert old_network["recovery_count"] == 0
@@ -256,12 +256,22 @@ def test_recovery(client, cert_authority, restart_service, configure_service):
     assert old_cose_key in keys
     assert new_cose_key in keys
 
+    # Recovery rotates the signing key. A client starting after recovery
+    # must still be able to fetch and verify a pre-recovery receipt.
+    for key in (old_cose_key, new_cose_key):
+        assert client.get_scitt_key(key[2]) == key
+    verify_statement_receipt(
+        client.get_receipt(first.tx),
+        StaticTrustStore(cose_keys=keys),
+        first_signed_statement,
+    )
+
     dynamic_trust_store = DynamicTrustStore(
         client=DynamicTrustStoreClient(forced_httpclient=client.session),
         authorized_domains=["*"],
     )
     verify_transparent_statement(
-        first_transparent_statement, dynamic_trust_store, first_signed_statement
+        first.response_bytes, dynamic_trust_store, first_signed_statement
     )
     verify_transparent_statement(
         second_transparent_statement, dynamic_trust_store, second_signed_statement

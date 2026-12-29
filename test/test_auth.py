@@ -4,7 +4,7 @@
 import pytest
 
 from pyscitt import crypto
-from pyscitt.client import Client
+from pyscitt.client import SCITT_API_VERSIONS, Client
 
 from .infra.assertions import service_error
 from .infra.jwt_issuer import JwtIssuer
@@ -476,13 +476,15 @@ class TestPerEndpointAuthentication:
         # Selected reads should succeed without JWT.
         assert_application_reads_succeed(client, tx)
 
+    @pytest.mark.parametrize("api_version", SCITT_API_VERSIONS)
     def test_application_endpoints_require_jwt(
-        self, setup, client: Client, signed_statement, valid_issuer
+        self, setup, client: Client, signed_statement, valid_issuer, api_version
     ):
         """
         When both allowUnauthenticated and allowUnauthenticatedReads are false,
         statement registration and selected retrieval endpoints require JWT.
         """
+        client = client.replace(api_version=api_version)
         setup(
             allow_unauthenticated=False,
             required_claims={},

@@ -2,13 +2,10 @@
 # Licensed under the MIT License.
 
 """
-Tests for SCRAPI v09 registration flow (sections 2.3-2.5).
-
-These tests verify the HTTP-level behavior of the SCRAPI v09 registration
-endpoints, including status codes, Location headers, and polling behavior,
-as well as the legacy flow used by clients that don't send the api-version.
+HTTP registration and receipt resolution for RFC 10103, Draft 09 and legacy clients.
 """
 
+import base64
 import re
 from http import HTTPStatus
 
@@ -20,10 +17,13 @@ from pyscitt import crypto
 from pyscitt.client import (
     CBOR_ERR_DETAIL_TAG,
     CBOR_ERR_TITLE_TAG,
+    CT_APPLICATION_CBOR_ERROR,
     SCITT_API_VERSION_2026_03_26,
+    SCITT_API_VERSION_2027_01_31,
     Client,
     ServiceError,
 )
+from pyscitt.verify import verify_statement_receipt, verify_transparent_statement
 
 CT_APPLICATION_CBOR = "application/cbor"
 CT_APPLICATION_COSE = "application/cose"
@@ -35,6 +35,118 @@ CT_SCITT_STATEMENT = "application/scitt-statement+cose"
 def scrapi_client(client: Client) -> Client:
     """Client configured with the SCRAPI v09 api-version."""
     return client.replace(api_version=SCITT_API_VERSION_2026_03_26)
+
+
+@pytest.fixture
+def rfc_client(client: Client) -> Client:
+    return client.replace(api_version=SCITT_API_VERSION_2027_01_31)
+
+
+@pytest.fixture
+def signed_statement(cert_authority, configure_service) -> bytes:
+    identity = cert_authority.create_identity(
+        alg="ES256", kty="ec", ec_curve="P-256", add_eku="2.999"
+    )
+    configure_service(
+        {"policy": {"policyScript": "export function apply() { return true; }"}}
+    )
+    return crypto.sign_json_statement(identity, {"foo": "bar"}, cwt=True)
+
+
+def test_rfc10103_key_aliases(rfc_client: Client, scrapi_client: Client):
+    key = rfc_client.get_scitt_keys()[0]
+    kid = key[2]
+    alias = base64.urlsafe_b64encode(kid).rstrip(b"=").decode("ascii")
+    assert rfc_client.get_scitt_key(alias) == key
+    for client in (rfc_client, scrapi_client, rfc_client.replace(api_version=None)):
+        assert client.get_scitt_key(kid) == key
+        assert client.get_scitt_key(kid.decode("ascii")) == key
+    with pytest.raises(ServiceError, match="No such key"):
+        scrapi_client.get_scitt_key(alias)
+
+
+@pytest.mark.parametrize("inline", [False, True])
+def test_rfc10103_registration(
+    rfc_client: Client,
+    scrapi_client: Client,
+    signed_statement,
+    trust_store,
+    receipt_issuer,
+    inline,
+):
+    response = rfc_client.post(
+        "/entries",
+        params={"waitForCommit": "true"} if inline else None,
+        headers={"Content-Type": CT_APPLICATION_COSE},
+        content=signed_statement,
+        follow_redirects=False,
+    )
+    assert response.status_code == (
+        HTTPStatus.CREATED if inline else HTTPStatus.ACCEPTED
+    )
+    tx = response.headers["x-ms-ccf-transaction-id"]
+    location = response.headers["location"]
+    assert location == f"https://{receipt_issuer}/entries/{tx}?api-version=2027-01-31"
+    if inline:
+        assert response.headers["content-type"] == CT_APPLICATION_COSE
+        verify_statement_receipt(response.content, trust_store, signed_statement)
+    else:
+        assert response.content == b""
+        assert "content-type" not in response.headers
+
+    # Use a client with no default query parameters: Location must stand alone.
+    reader = rfc_client.replace(api_version=None)
+    first = reader.get(location, follow_redirects=False)
+    if first.status_code == HTTPStatus.NO_CONTENT:
+        assert first.content == b""
+        assert first.headers["cache-control"] == "no-store"
+        assert "location" not in first.headers
+        assert "content-type" not in first.headers
+    else:
+        assert first.status_code == HTTPStatus.OK
+
+    receipt = rfc_client.get_receipt(tx)
+    assert (
+        verify_statement_receipt(receipt, trust_store, signed_statement)["regtxid"]
+        == tx
+    )
+    ready = reader.get(location, follow_redirects=False)
+    assert ready.status_code == HTTPStatus.OK
+    assert ready.headers["content-type"] == CT_APPLICATION_COSE
+    assert ready.content == receipt
+    assert scrapi_client.get_receipt(tx) == receipt
+    statement = rfc_client.get_historical(f"/entries/{tx}/statement")
+    assert statement.headers["content-type"] == CT_SCITT_STATEMENT
+    verify_transparent_statement(statement.content, trust_store, signed_statement)
+
+
+def test_rfc10103_errors(rfc_client: Client, scrapi_client: Client):
+    for path, status in (
+        ("/entries/not-an-id", HTTPStatus.BAD_REQUEST),
+        ("/entries/999999.999999999", HTTPStatus.NOT_FOUND),
+    ):
+        response = rfc_client.session.get(path, follow_redirects=True)
+        assert response.status_code == status
+        assert response.headers["content-type"] == CT_APPLICATION_CBOR_ERROR
+        problem = cbor2.loads(response.content)
+        assert problem[-1] and problem[-2]
+
+    for c, media_type in (
+        (rfc_client, CT_APPLICATION_CBOR_ERROR),
+        (scrapi_client, "application/json"),
+    ):
+        response = c.session.post(
+            "/entries", params={"waitForCommit": "invalid"}, follow_redirects=True
+        )
+        assert response.status_code == HTTPStatus.BAD_REQUEST
+        assert response.headers["content-type"] == media_type
+
+    # A committed CCF transaction is not necessarily an entry.
+    non_entry = rfc_client.get("/node/network").json()["current_service_create_txid"]
+    with pytest.raises(ServiceError, match="Not Found"):
+        rfc_client.get_receipt(non_entry)
+    with pytest.raises(ServiceError, match="InvalidInput"):
+        scrapi_client.get_receipt(non_entry)
 
 
 def test_async_registration_returns_303(
@@ -106,29 +218,17 @@ def test_async_registration_returns_303(
     ), f"303 response body must be empty, got {len(resp.content)} bytes"
 
 
+@pytest.mark.parametrize("api_version", [None, "2025-01-31-preview", "unknown"])
 def test_legacy_registration_returns_202_then_operation_succeeds(
-    client: Client, cert_authority, configure_service
+    client: Client, signed_statement, api_version
 ):
     """
-    Without the api-version, POST /entries returns 202 Accepted with a CBOR
+    Without a recognized api-version, POST /entries returns 202 with a CBOR
     operation body and a Location header pointing to /operations/{txid}.
     GET /operations/{txid} then returns 202 while the transaction is pending,
     and 200 with the entry ID once it is committed.
     """
-    identity = cert_authority.create_identity(
-        alg="ES256", kty="ec", ec_curve="P-256", add_eku="2.999"
-    )
-    configure_service(
-        {
-            "policy": {
-                "policyScript": f'export function apply(phdr) {{ return phdr.cwt.iss === "{identity.issuer}"; }}'
-            }
-        }
-    )
-
-    signed_statement = crypto.sign_json_statement(identity, {"foo": "bar"}, cwt=True)
-
-    legacy_client = client.replace(api_version=None)
+    legacy_client = client.replace(api_version=api_version)
     resp = legacy_client.request(
         "POST",
         "/entries",
