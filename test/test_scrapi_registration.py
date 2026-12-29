@@ -54,7 +54,12 @@ def signed_statement(cert_authority, configure_service) -> bytes:
 
 @pytest.mark.parametrize("inline", [False, True])
 def test_rfc10103_registration(
-    rfc_client: Client, scrapi_client: Client, signed_statement, trust_store, inline
+    rfc_client: Client,
+    scrapi_client: Client,
+    signed_statement,
+    trust_store,
+    receipt_issuer,
+    inline,
 ):
     response = rfc_client.post(
         "/entries",
@@ -68,7 +73,7 @@ def test_rfc10103_registration(
     )
     tx = response.headers["x-ms-ccf-transaction-id"]
     location = response.headers["location"]
-    assert location == f"{rfc_client.url}/entries/{tx}?api-version=2027-01-31"
+    assert location == f"https://{receipt_issuer}/entries/{tx}?api-version=2027-01-31"
     if inline:
         assert response.headers["content-type"] == CT_APPLICATION_COSE
         verify_statement_receipt(response.content, trust_store, signed_statement)

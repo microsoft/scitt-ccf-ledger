@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from http import HTTPStatus
 from pathlib import Path
 
+import cbor2
 import pytest
 from loguru import logger as LOG
 
@@ -253,6 +254,16 @@ def base_client(service_url, member_auth):
     service to a known good state.
     """
     return Client(service_url, development=True, member_auth=member_auth)
+
+
+@pytest.fixture(scope="class")
+def receipt_issuer(base_client: Client) -> str:
+    # The client may connect through an alias of the public service address.
+    response = base_client.get(
+        "/.well-known/transparency-configuration",
+        headers={"Accept": "application/cbor"},
+    )
+    return cbor2.loads(response.content)["issuer"]
 
 
 @pytest.fixture(scope="class")

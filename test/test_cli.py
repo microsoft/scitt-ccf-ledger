@@ -245,7 +245,7 @@ def test_submit_default_async_flow(
     assert msg is not None
 
 
-def test_rfc10103_skip_confirmation(run, configure_service, service_url, capsys):
+def test_rfc10103_skip_confirmation(run, configure_service, receipt_issuer, capsys):
     configure_service(
         {"policy": {"policyScript": "export function apply() { return true; }"}}
     )
@@ -258,7 +258,7 @@ def test_rfc10103_skip_confirmation(run, configure_service, service_url, capsys)
         with_service_url=True,
     )
     output = capsys.readouterr().out
-    assert f"receipt URL: {service_url}/entries/" in output
+    assert f"receipt URL: https://{receipt_issuer}/entries/" in output
     assert "?api-version=2027-01-31" in output
 
 
