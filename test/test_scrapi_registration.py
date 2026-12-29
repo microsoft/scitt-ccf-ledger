@@ -5,6 +5,7 @@
 HTTP registration and receipt resolution for RFC 10103, Draft 09 and legacy clients.
 """
 
+import base64
 import re
 from http import HTTPStatus
 
@@ -50,6 +51,18 @@ def signed_statement(cert_authority, configure_service) -> bytes:
         {"policy": {"policyScript": "export function apply() { return true; }"}}
     )
     return crypto.sign_json_statement(identity, {"foo": "bar"}, cwt=True)
+
+
+def test_rfc10103_key_aliases(rfc_client: Client, scrapi_client: Client):
+    key = rfc_client.get_scitt_keys()[0]
+    kid = key[2]
+    alias = base64.urlsafe_b64encode(kid).rstrip(b"=").decode("ascii")
+    assert rfc_client.get_scitt_key(alias) == key
+    for client in (rfc_client, scrapi_client, rfc_client.replace(api_version=None)):
+        assert client.get_scitt_key(kid) == key
+        assert client.get_scitt_key(kid.decode("ascii")) == key
+    with pytest.raises(ServiceError, match="No such key"):
+        scrapi_client.get_scitt_key(alias)
 
 
 @pytest.mark.parametrize("inline", [False, True])

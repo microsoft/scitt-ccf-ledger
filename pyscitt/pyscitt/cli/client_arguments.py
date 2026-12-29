@@ -40,9 +40,9 @@ def add_client_arguments(
     parser.add_argument("--url", help="CCF service URL", default=CCF_URL_DEFAULT)
     parser.add_argument(
         "--api-version",
-        choices=SCITT_API_VERSIONS,
+        choices=("legacy", *SCITT_API_VERSIONS),
         default=SCITT_API_VERSION_DEFAULT,
-        help="SCITT API version (default: %(default)s; does not change the CCF governance API)",
+        help="SCITT API version (default: %(default)s; legacy omits api-version). Does not change the CCF governance API.",
     )
     parser.add_argument(
         "--cacert",
@@ -106,6 +106,8 @@ def create_client(args: argparse.Namespace):
         kwargs["auth_token"] = args.auth_token
 
     if getattr(args, "api_version", None) is not None:
-        kwargs["api_version"] = args.api_version
+        kwargs["api_version"] = (
+            None if args.api_version == "legacy" else args.api_version
+        )
 
     return Client(**kwargs)

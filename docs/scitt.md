@@ -26,11 +26,11 @@ Transparent Statements and their embedded receipts can be verified independently
 
 ## API
 
-[pyscitt](../pyscitt/README.md#api-version) and `scitt submit` send
-`api-version=2027-01-31` by default. The ledger still selects the legacy
-protocol when a caller omits `api-version`. The version changes the HTTP
-exchange, not the registration policy, stored statement, receipt proof or
-transaction ID.
+[pyscitt](../pyscitt/README.md) and `scitt submit` send `api-version=2027-01-31`
+by default. To omit the query parameter and use the legacy operations protocol,
+use `Client(url, api_version=None)` or `scitt submit --api-version legacy`.
+The version changes the HTTP exchange, not the registration policy, stored
+statement, receipt proof or transaction ID.
 
 | `api-version` | `POST /entries` without `waitForCommit` | Pending `GET /entries/{txid}` | Receipt media type |
 | --- | --- | --- | --- |

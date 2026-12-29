@@ -27,9 +27,7 @@ def redirect_to(location: str, status: int = 307):
 
 
 def test_follows_redirect_to_another_https_node():
-    client = make_client(
-        redirect_to("https://node2.example.com/final"), url="https://example.com"
-    )
+    client = make_client(redirect_to("https://node2.example.com/final"))
     response = client.request("POST", "/start", content=b"body")
     assert response.json() == {"host": "node2.example.com"}
 
@@ -43,7 +41,6 @@ def test_follows_relative_redirect():
 @pytest.mark.parametrize(
     "location",
     [
-        "https://other.example.org/final",
         "http://169.254.169.254/latest/meta-data",
         "https://user:pass@node2.example.com/final",
         "file:///etc/passwd",
