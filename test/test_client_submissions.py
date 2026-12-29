@@ -9,7 +9,6 @@ import pytest
 
 from pyscitt.client import (
     CT_APPLICATION_CBOR_ERROR,
-    SCITT_API_VERSION_2027_01_31,
     Client,
     PendingSubmission,
     ServiceError,
@@ -52,9 +51,7 @@ def rfc_client(monkeypatch):
         return responses.pop(0)
 
     monkeypatch.setattr("pyscitt.client.time.sleep", waits.append)
-    client = Client(
-        "https://ledger.example.com", api_version=SCITT_API_VERSION_2027_01_31
-    )
+    client = Client("https://ledger.example.com")
     with httpx.Client(
         base_url=client.url,
         params=client.session.params,

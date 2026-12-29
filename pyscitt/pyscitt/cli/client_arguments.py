@@ -6,7 +6,7 @@ from pathlib import Path
 
 from pyscitt.local_key_sign_client import LocalKeySignClient
 
-from ..client import SCITT_API_VERSIONS, Client
+from ..client import SCITT_API_VERSION_DEFAULT, SCITT_API_VERSIONS, Client
 
 CCF_URL_DEFAULT = "https://127.0.0.1:8000"
 CCF_SANDBOX_WORKSPACE = Path("workspace")
@@ -41,7 +41,8 @@ def add_client_arguments(
     parser.add_argument(
         "--api-version",
         choices=SCITT_API_VERSIONS,
-        help="SCITT API version (does not change the CCF governance API)",
+        default=SCITT_API_VERSION_DEFAULT,
+        help="SCITT API version (default: %(default)s; does not change the CCF governance API)",
     )
     parser.add_argument(
         "--cacert",

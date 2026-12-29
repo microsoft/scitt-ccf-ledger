@@ -14,12 +14,12 @@ pip install pyscitt
 
 ## API version
 
-Use `2027-01-31` to opt into RFC 10103 on a ledger running that version:
+pyscitt 0.18.0 and the CLI default to `2027-01-31` (RFC 10103):
 
 ```python
 from pyscitt.client import Client
 
-client = Client(url, api_version="2027-01-31")
+client = Client(url)
 pending = client.submit_signed_statement(signed_statement)
 receipt = client.wait_for_entry(pending)
 ```
@@ -30,11 +30,13 @@ or `submit_signed_statement_wait_for_commit`. To obtain a transparent
 statement instead, use `submit_signed_statement_and_wait` or the CLI:
 
 ```sh
-scitt submit signed.cose --url "$LEDGER_URL" --api-version 2027-01-31 --transparent-statement transparent.cose
+scitt submit signed.cose --url "$LEDGER_URL" --transparent-statement transparent.cose
 ```
 
-The default is still `2026-03-26`. Keep that version for older deployments.
+For deployments that only support Draft 09, use
+`Client(url, api_version="2026-03-26")` or `scitt submit --api-version 2026-03-26`.
+`api_version=None` still omits the query parameter and selects the legacy protocol.
 An older server can accept the new version as a legacy submission. If pyscitt
 reports an operation URL instead of a receipt URL, check the returned
-transaction ID before resubmitting.
+transaction ID before resubmitting. The client does not replay the write.
 

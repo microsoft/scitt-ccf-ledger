@@ -17,7 +17,7 @@ from pyscitt.cli.governance import (
     SCITT_CONSTITUTION_MARKER_START,
 )
 from pyscitt.cli.main import main
-from pyscitt.client import SCITT_API_VERSION_2027_01_31, Client
+from pyscitt.client import SCITT_API_VERSION_2026_03_26, Client
 from pyscitt.governance import ProposalNotAccepted
 from pyscitt.receipt import decode_inclusion_proofs
 
@@ -153,7 +153,7 @@ def test_extract_payload_from_cose(run, tmp_path: Path):
 
 
 @pytest.mark.parametrize(
-    "version_args", [[], ["--api-version", SCITT_API_VERSION_2027_01_31]]
+    "version_args", [[], ["--api-version", SCITT_API_VERSION_2026_03_26]]
 )
 def test_submit_wait_for_commit(
     run, tmp_path, cert_authority, configure_service, version_args
@@ -200,7 +200,7 @@ def test_submit_wait_for_commit(
 
 
 @pytest.mark.parametrize(
-    "version_args", [[], ["--api-version", SCITT_API_VERSION_2027_01_31]]
+    "version_args", [[], ["--api-version", SCITT_API_VERSION_2026_03_26]]
 )
 def test_submit_default_async_flow(
     run, tmp_path, cert_authority, configure_service, version_args
@@ -245,15 +245,15 @@ def test_submit_default_async_flow(
     assert msg is not None
 
 
-def test_rfc10103_skip_confirmation(run, configure_service, receipt_issuer, capsys):
+def test_default_submit_returns_rfc10103_receipt_url(
+    run, configure_service, receipt_issuer, capsys
+):
     configure_service(
         {"policy": {"policyScript": "export function apply() { return true; }"}}
     )
     run(
         "submit",
         "test/payloads/cts-hashv-cwtclaims-b64url.cose",
-        "--api-version",
-        SCITT_API_VERSION_2027_01_31,
         "--skip-confirmation",
         with_service_url=True,
     )

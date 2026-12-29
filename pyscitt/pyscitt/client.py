@@ -44,6 +44,7 @@ CBOR_ERR_DETAIL_TAG = -2
 SCITT_API_VERSION_2026_03_26 = "2026-03-26"
 SCITT_API_VERSION_2027_01_31 = "2027-01-31"
 SCITT_API_VERSIONS = (SCITT_API_VERSION_2026_03_26, SCITT_API_VERSION_2027_01_31)
+SCITT_API_VERSION_DEFAULT = SCITT_API_VERSION_2027_01_31
 
 # How often to ask a node whether it has caught up with a transaction yet.
 NODE_CATCHUP_POLL_INTERVAL = 0.05
@@ -216,7 +217,7 @@ class BaseClient:
         wait_time: Optional[float] = None,
         development: bool = False,
         cacert: Optional[str] = None,
-        api_version: Optional[str] = SCITT_API_VERSION_2026_03_26,
+        api_version: Optional[str] = SCITT_API_VERSION_DEFAULT,
     ):
         """
         Create a new BaseClient instance.
@@ -239,10 +240,9 @@ class BaseClient:
 
         api_version:
             The api-version query parameter sent with SCITT requests.
-            Defaults to SCITT_API_VERSION_2026_03_26.
-            Select SCITT_API_VERSION_2027_01_31 for RFC 10103. Set to None
-            for legacy behavior. Asynchronous submission requires one of
-            the supported SCITT API versions.
+            Defaults to RFC 10103 (2027-01-31). Select 2026-03-26 for
+            Draft 09 or None to omit the query parameter. Asynchronous
+            submission requires one of the supported SCITT API versions.
         """
 
         # Even though these are passed to the httpx.Client and not used

@@ -34,7 +34,7 @@ First, start the service in one terminal window:
 # ...
 ```
 
-Then, in **another terminal** window, you can submit a test signed statement and obtain a transparent statement:
+Then, in **another terminal** window, you can submit a test signed statement and obtain a transparent statement. The CLI defaults to `api-version=2027-01-31`. For a Draft 09 ledger, add `--api-version 2026-03-26`.
 
 ```sh
 # Use the Python virtual environment that was set up in the previous step
@@ -42,23 +42,16 @@ source venv/bin/activate
 # Use the CLI to submit a test payload
 scitt submit test/payloads/manifest.spdx.json.sha384.digest.cose --development --url "https://localhost:8000" --transparent-statement output.cose
 
-# 2025-11-06 13:19:16.006 | DEBUG    | pyscitt.client:request:469 - POST /entries 303
-# 2025-11-06 13:19:18.009 | DEBUG    | pyscitt.client:request:457 - Following 302 redirect to https://localhost:8000/entries/2.13
-# 2025-11-06 13:19:20.012 | DEBUG    | pyscitt.client:request:457 - Following 302 redirect to https://localhost:8000/entries/2.13
-# 2025-11-06 13:19:20.015 | DEBUG    | pyscitt.client:request:469 - GET https://localhost:8000/entries/2.13 (attempt #3) 200
-# 2025-11-06 13:19:20.018 | DEBUG    | pyscitt.client:request:469 - GET /entries/2.13/statement 200
 # Registered test/payloads/manifest.spdx.json.sha384.digest.cose as transaction 2.13
 # Received output.cose
 ```
 
-Alternatively, use `--wait-for-commit` to block until the transaction is committed and return the receipt directly in a single request, without polling:
+The CLI follows the receipt URL returned with `202 Accepted`, polls through any `204 No Content` responses, and downloads the transparent statement once the receipt is available.
+
+Alternatively, `--wait-for-commit` requests an inline `201 Created` receipt and saves the receipt rather than a transparent statement. If the service returns `202`, the CLI polls for the receipt instead:
 
 ```sh
-scitt submit test/payloads/manifest.spdx.json.sha384.digest.cose --development --url "https://localhost:8000" --transparent-statement output.cose --wait-for-commit
-
-# 2025-11-06 13:19:16.006 | DEBUG    | pyscitt.client:request:402 - POST /entries?waitForCommit=true 200
-# Registered test/payloads/manifest.spdx.json.sha384.digest.cose as transaction 2.13
-# Received output.cose
+scitt submit test/payloads/manifest.spdx.json.sha384.digest.cose --development --url "https://localhost:8000" --transparent-statement receipt.cose --wait-for-commit
 ```
 
 ## Supported inputs

@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from jwcrypto import jwk
 
 from pyscitt import crypto
-from pyscitt.client import SCITT_API_VERSION_2027_01_31, Client, ServiceError
+from pyscitt.client import SCITT_API_VERSION_2026_03_26, Client, ServiceError
 from pyscitt.verify import (
     DynamicTrustStore,
     DynamicTrustStoreClient,
@@ -224,7 +224,8 @@ def test_recovery(client, cert_authority, restart_service, configure_service):
     first_signed_statement = crypto.sign_json_statement(
         identity, {"foo": "bar"}, cwt=True
     )
-    first = client.submit_signed_statement_and_wait(first_signed_statement)
+    draft_client = client.replace(api_version=SCITT_API_VERSION_2026_03_26)
+    first = draft_client.submit_signed_statement_and_wait(first_signed_statement)
     first_transparent_statement = first.response_bytes
 
     old_network = client.get("/node/network").json()
@@ -258,18 +259,17 @@ def test_recovery(client, cert_authority, restart_service, configure_service):
     assert old_cose_key in keys
     assert new_cose_key in keys
 
-    rfc_client = client.replace(api_version=SCITT_API_VERSION_2027_01_31)
     for key in (old_cose_key, new_cose_key):
         kid = key[2]
         alias = base64.urlsafe_b64encode(kid).rstrip(b"=").decode("ascii")
-        assert rfc_client.get_scitt_key(kid.decode("ascii")) == key
-        assert rfc_client.get_scitt_key(alias) == key
-        assert rfc_client.get_scitt_key(kid) == key
+        assert client.get_scitt_key(kid.decode("ascii")) == key
+        assert client.get_scitt_key(alias) == key
+        assert client.get_scitt_key(kid) == key
         with pytest.raises(ServiceError, match="No such key"):
-            client.get_scitt_key(alias)
+            draft_client.get_scitt_key(alias)
     verify_statement_receipt(
-        rfc_client.get_receipt(first.tx),
-        StaticTrustStore(cose_keys=rfc_client.get_scitt_keys()),
+        client.get_receipt(first.tx),
+        StaticTrustStore(cose_keys=keys),
         first_signed_statement,
     )
 

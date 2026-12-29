@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ## [Unreleased]
 ### Upgrade notes
+- pyscitt 0.18.0 and `scitt submit` now default to `api-version=2027-01-31`.
+  For a ledger that has not yet upgraded, use
+  `Client(url, api_version="2026-03-26")` or `--api-version 2026-03-26`.
+  An older ledger may accept an unrecognized version as a legacy write;
+  check the transaction ID before resubmitting.
 - CCF 7.0.33 accepts snapshot receipt maps written by 8.x for rolling-upgrade
   joins, verifying the classical receipt at key `0` and ignoring other
   identities, including PQ. Single COSE snapshot receipts remain accepted.
@@ -34,11 +39,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
   log-based alerts that expect the old `Dropped N trace events` message.
 
 ### Changes
-- Add opt-in SCITT `api-version=2027-01-31` for [RFC 10103](docs/scitt.md#api)
-  registration, receipt polling and key discovery. pyscitt 0.18.0 supports
-  `Client(url, api_version="2027-01-31")` and `scitt submit --api-version
-  2027-01-31`. The default remains `2026-03-26`; unversioned requests keep
-  the legacy operations protocol.
+- Add SCITT `api-version=2027-01-31` for [RFC 10103](docs/scitt.md#api)
+  registration, receipt polling and key discovery. The ledger still supports
+  `2026-03-26` and the legacy operations protocol for unversioned requests.
 - Update CCF to 7.0.33, including classical snapshot receipt-map support for
   joins and lower-noise TLS handshake logging. Align the six release
   declarations and both development RPM checksums with the published release.

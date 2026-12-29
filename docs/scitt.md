@@ -26,9 +26,11 @@ Transparent Statements and their embedded receipts can be verified independently
 
 ## API
 
-Select the registration protocol with the `api-version` query parameter.
-The version changes the HTTP exchange, not the registration policy, stored
-statement, receipt proof or transaction ID.
+[pyscitt](../pyscitt/README.md#api-version) and `scitt submit` send
+`api-version=2027-01-31` by default. The ledger still selects the legacy
+protocol when a caller omits `api-version`. The version changes the HTTP
+exchange, not the registration policy, stored statement, receipt proof or
+transaction ID.
 
 | `api-version` | `POST /entries` without `waitForCommit` | Pending `GET /entries/{txid}` | Receipt media type |
 | --- | --- | --- | --- |
@@ -51,8 +53,34 @@ Send `Accept: application/cbor` to `/.well-known/scitt-keys` and
 the raw CCF key ID or unpadded base64url of its COSE `kid` bytes. Retain the
 verification key for as long as the receipt is needed.
 
-This is opt-in support in the ledger and [pyscitt](../pyscitt/README.md#api-version),
-not a change to the Azure REST contract or .NET SDK. CCF 7.0.33 can still
-emit JSON errors before application dispatch (for example, `401`) and adds
-`Content-Length: 0` to empty HTTP/1 `204` responses. Those framework behaviors
-remain limitations on full conformance.
+### Remaining RFC 10103 gaps
+
+- **Error format ([section 2](https://www.rfc-editor.org/rfc/rfc10103.html#section-2)).**
+  Service errors require `application/concise-problem-details+cbor` with
+  title and detail. CCF 7.0.33 can emit JSON before the application runs,
+  including `401` for failed authentication.
+- **Receipt state ([section 2.4](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.4)).**
+  `204` means registration is running. The [historical adapter](../app/src/historical/historical_queries_adapter.h)
+  also returns it while loading committed state. A cold read can therefore
+  report pending after an inline `201`, or before `404` for a non-entry.
+- **HTTP framing ([RFC 9110 section 8.6](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6)).**
+  CCF 7.0.33 adds `Content-Length: 0` to an HTTP/1 `204`. The field must be
+  absent, even with an empty body.
+
+### Interoperability and deployment considerations
+
+- A client that omits the version gets an operation URL rather than a receipt
+  URL. Unversioned key lookup also accepts only the raw ID, not its base64url
+  alias. Use the versioned surface for SCRAPI.
+- [Section 2.3.1](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.3.1)
+  requires the same receipt URL for the same registration in either mode.
+  Both modes use the same URL for a transaction. Submitting identical bytes
+  twice creates two registrations with distinct URLs; the API is not idempotent.
+- [Sections 2.1 and 2.4](https://www.rfc-editor.org/rfc/rfc10103.html#section-2.1)
+  describe obtaining a fresh receipt after key retirement. After recovery,
+  the original proof still verifies with the retained key, but retrieving
+  it does not re-sign the old position with the current key.
+- [Sections 4.3 and 5.3](https://www.rfc-editor.org/rfc/rfc10103.html#section-5.3)
+  require denial-of-service mitigations. Verify them at the deployment
+  boundary, including anonymous endpoints. If a configured rate limit is
+  exceeded, the service must return `429` with CBOR problem details.
