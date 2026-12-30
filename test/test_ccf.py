@@ -15,7 +15,13 @@ from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 from jwcrypto import jwk
 
 from pyscitt import crypto
-from pyscitt.client import Client, ServiceError
+from pyscitt.client import (
+    CT_APPLICATION_COSE,
+    Client,
+    ServiceError,
+    cose_protected_headers,
+)
+from pyscitt.governance import CCF_GOV_API_VERSION
 from pyscitt.verify import (
     DynamicTrustStore,
     DynamicTrustStoreClient,
@@ -104,6 +110,48 @@ def test_member_encryption_key_size(tmp_path):
     )
     assert isinstance(public_key, RSAPublicKey)
     assert public_key.key_size == 3072
+
+
+@pytest.mark.isolated_test
+def test_governance_proposal_replay(client: Client):
+    member_auth = client.member_auth
+    assert member_auth is not None
+    path = "/gov/members/proposals:create"
+    payload = json.dumps({"actions": []}).encode("ascii")
+    protected_headers = cose_protected_headers(path, "POST")
+    original = member_auth.cose_sign(payload, protected_headers)
+    tag = cbor2.loads(original)
+    assert isinstance(tag, cbor2.CBORTag)
+    protected, unprotected, body, signature = tag.value
+
+    public_key = x509.load_pem_x509_certificate(member_auth.cert.encode()).public_key()
+    assert isinstance(public_key, EllipticCurvePublicKey)
+    width = (public_key.curve.key_size + 7) // 8
+    assert len(signature) == 2 * width
+    s = int.from_bytes(signature[width:], "big")
+    # ECDSA (r, n-s) is a distinct valid signature over the same signed bytes.
+    other_signature = signature[:width] + (public_key.curve.group_order - s).to_bytes(
+        width, "big"
+    )
+    assert other_signature != signature
+    resigned = cbor2.dumps(
+        cbor2.CBORTag(tag.tag, [protected, unprotected, body, other_signature])
+    )
+
+    params = {"api-version": CCF_GOV_API_VERSION}
+    headers = {"content-type": CT_APPLICATION_COSE}
+    response = client.post(path, content=original, params=params, headers=headers)
+    proposal_id = response.json()["proposalId"]
+    for envelope in (original, resigned):
+        with pytest.raises(ServiceError) as exc_info:
+            client.post(path, content=envelope, params=params, headers=headers)
+        assert exc_info.value.code == "ProposalReplay"
+        assert proposal_id in exc_info.value.message
+
+    protected_headers["ccf.gov.msg.created_at"] += 1
+    repeated = member_auth.cose_sign(payload, protected_headers)
+    response = client.post(path, content=repeated, params=params, headers=headers)
+    assert response.json()["proposalId"] != proposal_id
 
 
 def test_jwks(client: Client):
