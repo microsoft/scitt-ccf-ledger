@@ -173,8 +173,9 @@ def cli(fn):
         dest="authorized_domains",
         metavar="DOMAIN",
         help=f"""Issuer whose keys may be downloaded during verification, e.g.
-        myledger.confidential-ledger.azure.com. Wildcards are supported and the
-        option may be repeated. Defaults to
+        myledger.confidential-ledger.azure.com. A leading '*.' matches exactly
+        one DNS label. Except with '*', a port must match explicitly.
+        The option may be repeated. Defaults to
         {" ".join(DEFAULT_AUTHORIZED_DOMAINS)}. Pass '*' to allow any issuer,
         which downloads keys from whichever host a receipt names.""",
     )

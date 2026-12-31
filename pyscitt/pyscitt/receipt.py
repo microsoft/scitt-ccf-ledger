@@ -141,16 +141,16 @@ TXID_PATTERN = re.compile(r"^[0-9]+\.[0-9]+$")
 
 def is_hostname(value: Optional[str]) -> bool:
     """
-    Whether a string is a bare hostname, and so can safely be used as the
-    authority of a URL.
+    Whether a string is a hostname with an optional port, and so can be
+    used as the authority of a URL.
 
-    Issuers come from unverified input, so anything carrying a scheme, port,
+    Issuers come from unverified input, so anything carrying a scheme,
     userinfo, path, query or fragment must be rejected: such a string would
     otherwise address a host other than the one it appears to name.
     """
     if not value:
         return False
-    return HOSTNAME_PATTERN.match(value) is not None
+    return HOSTNAME_PATTERN.fullmatch(value) is not None
 
 
 def issuer_host(issuer: Optional[str]) -> Optional[str]:
