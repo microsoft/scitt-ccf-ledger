@@ -2,7 +2,6 @@
 # Licensed under the MIT License.
 
 import base64
-import fnmatch
 import json
 import ssl
 from abc import ABC, abstractmethod
@@ -36,6 +35,17 @@ CONFIDENTIAL_LEDGER_DOMAIN_SUFFIX = ".confidential-ledger.azure.com"
 
 # Issuers whose keys may be downloaded automatically during verification.
 DEFAULT_AUTHORIZED_DOMAINS = [f"*{CONFIDENTIAL_LEDGER_DOMAIN_SUFFIX}"]
+
+
+def _domain_matches(issuer: str, pattern: str) -> bool:
+    issuer = issuer.lower()
+    pattern = pattern.lower()
+    if pattern == "*":
+        return True
+    if pattern.startswith("*."):
+        first_label, _, suffix = issuer.partition(".")
+        return bool(first_label) and is_hostname(pattern[2:]) and suffix == pattern[2:]
+    return issuer == pattern
 
 
 class TrustStore(ABC):
@@ -219,10 +229,9 @@ class DynamicTrustStoreClient:
     A client for retrieving public keys from a transparency service identified by an issuer.
     """
 
-    clients: Dict[str, httpx.Client] = {}
-    confidential_ledger_certs: Dict[str, str] = {}
-
     def __init__(self, forced_httpclient: Optional[httpx.Client] = None):
+        self.clients: Dict[str, httpx.Client] = {}
+        self.confidential_ledger_certs: Dict[str, str] = {}
         self.retries = 5
         # forced client is used in testing
         self._forced_httpclient = forced_httpclient
@@ -231,9 +240,8 @@ class DynamicTrustStoreClient:
         if self._forced_httpclient is not None:
             return self._forced_httpclient
 
-        if cadata:
-            ssl_context = ssl.create_default_context()
-            ssl_context.load_verify_locations(cadata=cadata)
+        if cadata is not None:
+            ssl_context = ssl.create_default_context(cadata=cadata)
             transport = httpx.HTTPTransport(verify=ssl_context, retries=self.retries)
         else:
             transport = httpx.HTTPTransport(retries=self.retries)
@@ -314,6 +322,7 @@ class DynamicTrustStoreClient:
         """
         Retrieve the JWKS from the issuer.
         """
+        issuer = issuer.lower()
         transparency_configuration = self.get_configuration(issuer)
         transparency_configuration.raise_for_status()
         config_response = cbor2.loads(transparency_configuration.content)
@@ -343,28 +352,38 @@ class DynamicTrustStoreClient:
         if not issuer:
             raise ValueError("Issuer cannot be empty")
         if not is_hostname(issuer):
-            raise ValueError(f"Issuer {issuer} is not a bare hostname")
+            raise ValueError(f"Issuer {issuer} is not a bare hostname or host:port")
 
+        issuer = issuer.lower()
         return self._client_for_issuer(issuer).get(
             "https://" + issuer + "/.well-known/transparency-configuration",
             headers={"Accept": "application/cbor"},
         )
 
     def is_confidential_ledger_issuer(self, issuer: str) -> bool:
-        return issuer.endswith(CONFIDENTIAL_LEDGER_DOMAIN_SUFFIX)
+        # Classify the entire namespace so invalid ledger names cannot fall back
+        # to ordinary TLS. Validate the ledger name before looking up its identity.
+        hostname, _, _ = issuer.lower().partition(":")
+        return hostname.endswith(CONFIDENTIAL_LEDGER_DOMAIN_SUFFIX)
 
     def get_confidential_ledger_tls_pem(self, issuer: str):
         """
         Retrieve the TLS certificate for a Confidential Ledger issuer.
         """
-        if not issuer:
-            raise ValueError("Issuer is required")
-        service_name = issuer.split(".")[0]
+        hostname, _, _ = issuer.lower().partition(":")
+        if not is_hostname(issuer) or not _domain_matches(
+            hostname, f"*{CONFIDENTIAL_LEDGER_DOMAIN_SUFFIX}"
+        ):
+            raise ValueError(f"Issuer {issuer} is not a valid Confidential Ledger host")
+        service_name = hostname.split(".", 1)[0]
         identity_client = ConfidentialLedgerCertificateClient()  # type: ignore
         network_identity = identity_client.get_ledger_identity(ledger_id=service_name)
-        if not network_identity or "ledgerTlsCertificate" not in network_identity:
+        tls_pem = (
+            network_identity.get("ledgerTlsCertificate") if network_identity else None
+        )
+        if not isinstance(tls_pem, str) or not tls_pem.strip():
             raise ValueError(f"No TLS certificate found for issuer: {issuer}")
-        return network_identity["ledgerTlsCertificate"]
+        return tls_pem
 
 
 class DynamicTrustStore(TrustStore):
@@ -375,8 +394,9 @@ class DynamicTrustStore(TrustStore):
     By default only issuers matching `DEFAULT_AUTHORIZED_DOMAINS` are resolved;
     any other issuer is rejected rather than implicitly trusted. Pass
     `authorized_domains` to override the patterns, which are hostnames
-    optionally with a leading wildcard, e.g. "*.confidential-ledger.azure.com".
-    Pass ["*"] to explicitly allow any issuer.
+    optionally with a port. A leading "*." matches exactly one DNS label,
+    e.g. "*.confidential-ledger.azure.com". Pass ["*"] to explicitly allow
+    any issuer authority.
     """
 
     def __init__(
@@ -399,14 +419,12 @@ class DynamicTrustStore(TrustStore):
 
     def is_authorized_issuer(self, issuer: str) -> bool:
         # The issuer is unverified input which is used to address the service
-        # the keys are downloaded from, so anything that is not a bare hostname
-        # is rejected before matching: "evil.com/x.example.com" would otherwise
-        # match "*.example.com" while addressing evil.com.
+        # the keys are downloaded from, so require a hostname or host:port
+        # before matching.
         if not is_hostname(issuer):
             return False
         return any(
-            fnmatch.fnmatch(issuer.lower(), pattern.lower())
-            for pattern in self.authorized_domains
+            _domain_matches(issuer, pattern) for pattern in self.authorized_domains
         )
 
     def get_key(self, receipt: bytes) -> CertificatePublicKeyTypes:
@@ -422,7 +440,7 @@ class DynamicTrustStore(TrustStore):
                 f"Issuer {issuer} is not an authorized domain; "
                 f"refusing to download its keys"
             )
-        jwk_set = self.client.get_jwks(issuer)
+        jwk_set = self.client.get_jwks(issuer.lower())
         jwks = jwk_set["keys"]
         keys = {key["kid"].encode(): key for key in jwks}
         if key_id not in keys:

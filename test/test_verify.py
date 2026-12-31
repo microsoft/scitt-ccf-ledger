@@ -2,7 +2,6 @@
 # Licensed under the MIT License.
 
 import json
-from io import BytesIO
 from pathlib import Path
 from unittest.mock import DEFAULT, MagicMock, Mock, patch
 
@@ -85,6 +84,12 @@ class TestDynamicTrustStore:
             ("Ledger.Confidential-Ledger.Azure.Com", DEFAULT_AUTHORIZED_DOMAINS, True),
             ("evil.example.com", DEFAULT_AUTHORIZED_DOMAINS, False),
             # A wildcard only covers one label boundary upwards, as in TLS.
+            ("sub.ledger.confidential-ledger.azure.com", None, False),
+            ("preview.builds.example.com", ["*.example.com"], False),
+            ("Builds.Example.Com", ["*.EXAMPLE.COM"], True),
+            ("a.example.com", ["?.example.com", "[ab].example.com"], False),
+            ("ledger.example.com:8443", ["*.example.com:8443"], True),
+            ("ledger.example.com:443", ["*.example.com:8443"], False),
             (
                 "confidential-ledger.azure.com",
                 DEFAULT_AUTHORIZED_DOMAINS,
@@ -101,8 +106,7 @@ class TestDynamicTrustStore:
                 ["ledger.confidential-ledger.azure.com"],
                 False,
             ),
-            # An issuer which is not a bare hostname can never be authorized:
-            # it would address a host other than the one it appears to name.
+            # Only a hostname or host:port can be authorized.
             (
                 "evil.com/x.confidential-ledger.azure.com",
                 DEFAULT_AUTHORIZED_DOMAINS,
@@ -111,6 +115,7 @@ class TestDynamicTrustStore:
             ("evil.com#.confidential-ledger.azure.com", ["*"], False),
             ("user@evil.com.confidential-ledger.azure.com", ["*"], False),
             ("evil.com/x.confidential-ledger.azure.com", None, False),
+            ("ledger.example.com\n", ["*"], False),
         ],
     )
     def test_is_authorized_issuer(self, issuer, authorized, expected):
@@ -302,9 +307,12 @@ class TestDynamicTrustStoreClient:
     ):
         client = DynamicTrustStoreClient()
         result = client._client(cadata="test_cert")
-        mock_ssl.create_default_context.assert_called_once()
-        mock_transport.assert_called_once()
-        mock_client.assert_called_once()
+        mock_ssl.create_default_context.assert_called_once_with(cadata="test_cert")
+        mock_transport.assert_called_once_with(
+            verify=mock_ssl.create_default_context.return_value, retries=client.retries
+        )
+        mock_client.assert_called_once_with(transport=mock_transport.return_value)
+        assert result is mock_client.return_value
 
     def test_is_confidential_ledger_issuer(self):
         client = DynamicTrustStoreClient()
@@ -324,7 +332,7 @@ class TestDynamicTrustStoreClient:
 
         client = DynamicTrustStoreClient()
         result = client.get_confidential_ledger_tls_pem(
-            "test.confidential-ledger.azure.com"
+            "Test.Confidential-Ledger.Azure.Com:443"
         )
 
         mock_identity_client.get_ledger_identity.assert_called_once_with(
@@ -333,12 +341,24 @@ class TestDynamicTrustStoreClient:
         assert result == "test_cert"
 
     @patch("pyscitt.verify.ConfidentialLedgerCertificateClient")
-    def test_get_confidential_ledger_tls_pem_raises_for_missing_cert(
+    def test_configuration_rejects_nested_ledger_before_network_access(
         self, mock_cl_client
+    ):
+        http_client = Mock(spec=httpx.Client)
+        client = DynamicTrustStoreClient(http_client)
+        with pytest.raises(ValueError, match="not a valid Confidential Ledger host"):
+            client.get_configuration("sub.ledger.confidential-ledger.azure.com")
+        mock_cl_client.assert_not_called()
+        http_client.get.assert_not_called()
+
+    @pytest.mark.parametrize("identity", [{}, {"ledgerTlsCertificate": ""}])
+    @patch("pyscitt.verify.ConfidentialLedgerCertificateClient")
+    def test_get_confidential_ledger_tls_pem_raises_for_missing_cert(
+        self, mock_cl_client, identity
     ):
         mock_identity_client = Mock()
         mock_cl_client.return_value = mock_identity_client
-        mock_identity_client.get_ledger_identity.return_value = {}
+        mock_identity_client.get_ledger_identity.return_value = identity
 
         client = DynamicTrustStoreClient()
         with pytest.raises(ValueError, match="No TLS certificate found for issuer"):
@@ -349,54 +369,55 @@ class TestDynamicTrustStoreClient:
         with pytest.raises(ValueError, match="Issuer cannot be empty"):
             client.get_configuration("")
 
+    @pytest.mark.parametrize("port", ["", ":443"])
     @patch("pyscitt.verify.DynamicTrustStoreClient.get_confidential_ledger_tls_pem")
     @patch("pyscitt.verify.DynamicTrustStoreClient._assert_tls_in_jwks")
     def test_get_jwks_validates_tls_cert(
-        self, mock_assert_tls_in_jwks, mock_get_confidential_ledger_tls_pem
+        self, mock_assert_tls_in_jwks, mock_get_confidential_ledger_tls_pem, port
     ):
-        # Setup mocks
         mock_get_confidential_ledger_tls_pem.return_value = "mock_pem_cert"
-        mock_httpx_client = Mock()
-
-        def get_side_effect(*args, **kwargs):
-            if (
-                args[0]
-                == "https://foobar.confidential-ledger.azure.com/.well-known/transparency-configuration"
-            ):
-                with BytesIO() as fp:
-                    cbor2.CBOREncoder(fp).encode(
-                        {
-                            "jwks_uri": "https://foobar.confidential-ledger.azure.com/jwks"
-                        }
-                    )
-
-                return httpx.Response(
-                    200,
-                    content=cbor2.dumps(
-                        {
-                            "jwks_uri": "https://foobar.confidential-ledger.azure.com/jwks"
-                        }
-                    ),
-                    request=httpx.Request("GET", args[0]),
-                )
-            if args[0] == "https://foobar.confidential-ledger.azure.com/jwks":
-                return httpx.Response(
-                    200, json={"keys": ["test"]}, request=httpx.Request("GET", args[0])
-                )
-
-        mock_httpx_client.get = Mock(side_effect=get_side_effect)
-
-        # Create instance and call method
+        issuer = f"foobar.confidential-ledger.azure.com{port}"
+        configuration_url = f"https://{issuer}/.well-known/transparency-configuration"
+        jwks_url = f"https://{issuer}/jwks"
+        mock_httpx_client = Mock(spec=httpx.Client)
+        mock_httpx_client.get.side_effect = [
+            httpx.Response(
+                200,
+                content=cbor2.dumps({"jwks_uri": jwks_url}),
+                request=httpx.Request("GET", configuration_url),
+            ),
+            httpx.Response(
+                200, json={"keys": ["test"]}, request=httpx.Request("GET", jwks_url)
+            ),
+        ]
         trust_store_client = DynamicTrustStoreClient(
             forced_httpclient=mock_httpx_client
         )
-        result = trust_store_client.get_jwks("foobar.confidential-ledger.azure.com")
+        result = trust_store_client.get_jwks(issuer.upper())
 
-        # Assertions
+        mock_get_confidential_ledger_tls_pem.assert_called_once_with(issuer)
         mock_assert_tls_in_jwks.assert_called_once_with(
             "mock_pem_cert", {"keys": ["test"]}
         )
         assert result == {"keys": ["test"]}
+
+    @patch("pyscitt.verify.DynamicTrustStoreClient.get_confidential_ledger_tls_pem")
+    def test_client_and_certificate_caches_are_isolated(self, get_tls_pem):
+        issuer = "test.confidential-ledger.azure.com"
+        get_tls_pem.side_effect = ["first cert", "second cert"]
+        first_http = Mock(spec=httpx.Client)
+        second_http = Mock(spec=httpx.Client)
+        first = DynamicTrustStoreClient(first_http)
+        second = DynamicTrustStoreClient(second_http)
+
+        first.get_configuration(issuer.upper())
+        second.get_configuration(issuer)
+        first.get_configuration(issuer)
+
+        assert first_http.get.call_count == 2
+        assert second_http.get.call_count == 1
+        assert first.confidential_ledger_certs == {issuer: "first cert"}
+        assert second.confidential_ledger_certs == {issuer: "second cert"}
 
     def test_assert_tls_in_jwks_raises_for_empty_tls_pem(self):
         client = DynamicTrustStoreClient()
