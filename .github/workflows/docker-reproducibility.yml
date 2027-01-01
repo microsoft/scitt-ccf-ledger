@@ -328,6 +328,7 @@ jobs:
     concurrency:
       group: release-publish-${{ github.ref }}
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: write
     steps:
